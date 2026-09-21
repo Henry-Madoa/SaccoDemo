@@ -144,6 +144,7 @@ export function NewTellerTransactionButton({ members }: { members: EligibleMembe
           successDetail={(d) => (d.posted
             ? `${d.no} posted — ${d.journalNo}${d.emailed ? ' · slip emailed to member' : ''}`
             : d.approvalRequired ? `${d.no} — above your approval limit, sent for approval` : `${d.no} captured`)}
+          redirectTo={(d) => `/teller-transactions/view/${d.no}`}
           resultStyle="popup"
         >
           <TxnFields members={members} />

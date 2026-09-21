@@ -45,6 +45,7 @@ export const POOL_GROUPS: PoolGroup[] = [
       { key: 'collateral-types', label: 'Collateral Types', page: 'ADMIN_PRODUCTS_COLLATERAL' },
       { key: 'fd-types', label: 'Fixed Deposit Types', page: 'ADMIN_PRODUCTS_FD' },
       { key: 'sectors', label: 'Economic Sectors', page: 'ADMIN_POOL_SECTORS' },
+      { key: 'regulatory', label: 'Regulatory Settings', page: 'ADMIN_POOL_REGULATORY' },
       { key: 'salary-params', label: 'Salary Appraisal Parameters', page: 'ADMIN_PRODUCTS_SALARY_PARAMS' },
     ],
   },
@@ -108,7 +109,7 @@ export const ADMIN_TABS: AdminTab[] = [
     key: 'security', label: 'System Security',
     page: ['ADMIN_USERS', 'ADMIN_WORKFLOWS_SETUP', 'ADMIN_ROLES', 'ADMIN_PROFILES', 'ADMIN_AUDIT', 'ADMIN_CHANGELOG'],
   },
-  { key: 'data', label: 'Data Management', page: ['ADMIN_DATA', 'ADMIN_WEB_SERVICES'] },
+  { key: 'data', label: 'Data Management', page: ['ADMIN_DATA', 'ADMIN_WEB_SERVICES', 'ADMIN_OUTBOX'] },
 ];
 
 /** Company Information's own sub-navigation: this company's details, and the list of companies. */
@@ -123,6 +124,7 @@ export const DATA_TABS: AdminTab[] = [
   { key: 'web-services', label: 'Web Services', page: 'ADMIN_WEB_SERVICES' },
   { key: 'web-service-keys', label: 'Web Service Access Keys', page: 'ADMIN_WEB_SERVICES' },
   { key: 'web-service-log', label: 'Web Service Log', page: 'ADMIN_WEB_SERVICES' },
+  { key: 'outbox', label: 'Message Outbox', page: 'ADMIN_OUTBOX' },
 ];
 
 /** Workflow Management's own sub-navigation. */

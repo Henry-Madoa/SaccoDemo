@@ -657,6 +657,12 @@ async function finalizeDocument(task: WorkflowTask, approved: boolean, decidedBy
       else await svc.rejectTellerTransaction(task.entity_id, reason, decidedBy);
       break;
     }
+    case 'TILL_CLOSING': {
+      const svc = await import('./tillClosings.ts');
+      if (approved) await svc.approveTillClosing(task.entity_id, decidedBy);
+      else await svc.rejectTillClosing(task.entity_id, reason, decidedBy);
+      break;
+    }
     case 'MEMBER_LIEN': {
       const svc = await import('./liens.ts');
       if (approved) await svc.approveLien(task.entity_id, decidedBy);
@@ -812,6 +818,24 @@ async function finalizeDocument(task: WorkflowTask, approved: boolean, decidedBy
       const svc = await import('./leaveManagement.ts');
       if (approved) await svc.approveLeavePlan(task.entity_id, decidedBy);
       else await svc.rejectLeavePlan(task.entity_id, reason, decidedBy);
+      break;
+    }
+    case 'LOAN_MORATORIUM': {
+      const svc = await import('./loanMoratoriums.ts');
+      if (approved) await svc.approveLoanMoratorium(task.entity_id, decidedBy);
+      else await svc.rejectLoanMoratorium(task.entity_id, reason, decidedBy);
+      break;
+    }
+    case 'LOAN_RECOVERY': {
+      const svc = await import('./loanRecoveries.ts');
+      if (approved) await svc.approveLoanRecovery(task.entity_id, decidedBy);
+      else await svc.rejectLoanRecovery(task.entity_id, reason, decidedBy);
+      break;
+    }
+    case 'LOAN_WRITE_OFF': {
+      const svc = await import('./loanWriteOffs.ts');
+      if (approved) await svc.approveLoanWriteOff(task.entity_id, decidedBy);
+      else await svc.rejectLoanWriteOff(task.entity_id, reason, decidedBy);
       break;
     }
     case 'PAYROLL_PERIOD': {
@@ -1187,7 +1211,7 @@ export interface ListWorkflowTaskOptions {
   sort?: SortState | null;
 }
 
-const SEARCHABLE = '(t.entity_id LIKE @like OR t.requested_by LIKE @like OR t.decided_by LIKE @like)';
+const SEARCHABLE = '(t.entity_id ILIKE @like OR t.requested_by ILIKE @like OR t.decided_by ILIKE @like)';
 
 /** Pending tasks I may act on: assigned to me directly, as someone's substitute, or via a
  *  group — the Approvals page's "Open Approval Requests" tab. `username` excludes my own group

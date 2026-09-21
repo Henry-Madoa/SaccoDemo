@@ -116,7 +116,7 @@ export function NewLienButton({ members }: { members: EligibleMember[] }) {
           onSubmit={requestLien}
           submitLabel="Save"
           successTitle="Lien captured"
-          successDetail={(d) => `${d.no} saved — send it for approval when ready`}
+          successDetail={(d) => `${d.no} saved — send it for approval when ready`} redirectTo={(d) => `/liens/view/${d.no}`}
         >
           <LienFields members={members} />
         </FormModal>

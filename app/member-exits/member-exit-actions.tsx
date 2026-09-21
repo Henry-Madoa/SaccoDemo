@@ -237,7 +237,7 @@ function NewExitForm({ members, presetMemberId, onClose }: {
       onSubmit={(values) => requestMemberExit(Number(values.memberId), exitType)}
       submitLabel="Open document"
       successTitle="Member exit opened"
-      successDetail={(d) => `${d.no} saved — review the assets/liabilities, then send it for approval`}
+      successDetail={(d) => `${d.no} saved — review the assets/liabilities, then send it for approval`} redirectTo={(d) => `/member-exits/view/${d.no}`}
     >
       <MemberSelect id="f_memberId" name="memberId" members={members} value={memberId} onChange={setMemberId} required />
       <div className="field">

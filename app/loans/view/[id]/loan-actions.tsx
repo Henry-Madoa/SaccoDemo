@@ -219,7 +219,10 @@ export function RepayButton({ loan, accounts, bankAccounts }: {
 }) {
   const [open, setOpen] = useState(false);
   const { cur } = useFormat();
-  const owed = loan.principal_balance + loan.interest_balance + loan.penalty_balance;
+  // A written-off loan has no balances left: what can still be received is the written-off
+  // amount less what has already come back, and it is booked as bad-debt recovery income.
+  const writtenOff = loan.status === 'WRITTEN OFF';
+  const owed = writtenOff ? loan.written_off_amount - loan.recovered_after_write_off : loan.principal_balance + loan.interest_balance + loan.penalty_balance;
   const [fromSavingsAccountId, setFromSavingsAccountId] = useState('');
   const [payMode, setPayMode] = useState<PayMode | ''>('');
   const [repayBankAccountId, setRepayBankAccountId] = useState('');
@@ -229,24 +232,29 @@ export function RepayButton({ loan, accounts, bankAccounts }: {
 
   return (
     <>
-      <button type="button" className="btn" onClick={() => setOpen(true)}>Post repayment</button>
+      <button type="button" className="btn" onClick={() => setOpen(true)}>{writtenOff ? 'Record recovery' : 'Post repayment'}</button>
       {open ? (
         <FormModal
-          title={`Repayment — ${loan.loan_no}`}
+          title={writtenOff ? `Bad-debt recovery — ${loan.loan_no}` : `Repayment — ${loan.loan_no}`}
           onClose={() => setOpen(false)}
           onSubmit={(values) => repayLoan(loan.id, values)}
-          submitLabel="Post repayment"
+          submitLabel={writtenOff ? 'Record recovery' : 'Post repayment'}
           successTitle={undefined}
         >
           <div className="card inset">
-            <DefinitionList items={[
+            <DefinitionList items={writtenOff ? [
+              ['Written off', cur(loan.written_off_amount)],
+              ['Recovered so far', cur(loan.recovered_after_write_off)],
+              ['Still recoverable', <b key="owed">{cur(owed)}</b>],
+              ['Treatment', 'The whole amount is bad-debt recovery income — the loan stays written off'],
+            ] : [
               ['Outstanding', <b key="owed">{cur(owed)}</b>],
               ['Monthly instalment', cur(loan.installment)],
               ['Allocation order', 'Penalties → interest → principal, oldest instalment first'],
             ]} />
           </div>
           <Field name="amount" label="Amount received" type="currency" required
-            defaultValue={toUnits(loan.installment)} />
+            defaultValue={toUnits(writtenOff ? Math.min(owed, loan.installment) : loan.installment)} />
           <SearchableSelect name="fromSavingsAccountId" label="Debit a member account instead"
             items={accounts} getValue={(a) => String(a.id)}
             getLabel={(a) => `${a.account_no} — ${a.product_name} (${cur(a.balance)})`}
@@ -265,7 +273,7 @@ export function RepayButton({ loan, accounts, bankAccounts }: {
             </>
           ) : null}
           <Field name="valueDate" label="Value date" type="date" defaultValue={today()} />
-          <Field name="description" label="Narration" defaultValue="Loan repayment" />
+          <Field name="description" label="Narration" defaultValue={writtenOff ? 'Bad-debt recovery' : 'Loan repayment'} />
         </FormModal>
       ) : null}
     </>

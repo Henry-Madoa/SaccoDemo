@@ -85,11 +85,23 @@ export const NAV: NavGroup[] = [
       { path: '/loans', label: 'Loans', icon: '📄', page: 'LOANS' },
       { path: '/guarantor-changes', label: 'Guarantor Changes', icon: '🔁', page: 'GUARANTOR_CHANGES' },
       { path: '/checkoff-batches', label: 'Checkoff & Salary', icon: '💼', page: 'CHECKOFF_BATCHES' },
+      { path: '/loan-moratoriums', label: 'Moratoriums & Restructures', icon: '🗓', page: 'LOAN_MORATORIUMS' },
+      {
+        submenu: 'Collections', icon: '📣',
+        items: [
+          { path: '/defaulter-notices', label: 'Demand Notices', icon: '✉', page: 'DEFAULTER_NOTICES' },
+          { path: '/loan-recoveries', label: 'Loan Recoveries', icon: '⚖', page: 'LOAN_RECOVERIES' },
+          { path: '/loan-write-offs', label: 'Loan Write-offs', icon: '🗑', page: 'LOAN_WRITE_OFFS' },
+        ],
+      },
       {
         submenu: 'Reports', icon: '📊',
         items: [
           { path: '/loan-documents', label: 'Loan Documents', icon: '🖨', page: 'LOANS' },
           { path: '/sectorial-lending', label: 'Sectorial Lending Return', icon: '🌾', page: 'LOANS' },
+          { path: '/credit-reports', label: 'Delinquency & Portfolio', icon: '📉', page: 'CREDIT_REPORTS' },
+          { path: '/credit-reports/exposure', label: 'Large Exposures & Insiders', icon: '🎯', page: 'CREDIT_REPORTS' },
+          { path: '/credit-reports/prudential', label: 'Prudential Ratios', icon: '🏛', page: 'CREDIT_REPORTS' },
         ],
       },
       ],
@@ -99,6 +111,10 @@ export const NAV: NavGroup[] = [
     centres: ['FOSA'],
     items:[
       { path: '/teller-transactions', label: 'Cash Deposits & Withdrawals', icon: '💵', page: 'TELLER_TRANSACTIONS' },
+      // The AL Role Centre's "Loan Repayments" group: a member pays their loans out of their FOSA savings.
+      { path: '/loan-repayments', label: 'Loan Repayments (from FOSA)', icon: '💳', page: 'LOAN_REPAYMENTS' },
+      { path: '/till-closings', label: 'Till Closings (End of Day)', icon: '🔐', page: 'TILL_CLOSINGS' },
+      { path: '/mpesa', label: 'M-Pesa Payments', icon: '📱', page: 'MPESA' },
       { path: '/branch-cash', label: 'Branch Cash', icon: '🏧', page: 'CASH_MANAGEMENT' },
       { path: '/liens', label: 'Liens & Holds', icon: '🔒', page: 'LIENS' },
       { path: '/inter-account-transfers', label: 'Inter Account Transfers', icon: '🔁', page: 'INTER_ACCOUNT_TRANSFERS' },
@@ -128,6 +144,7 @@ export const NAV: NavGroup[] = [
           { path: '/accounting/journals', label: 'Journals', icon: '📓', page: 'GL' },
           { path: '/accounting/periods', label: 'Accounting Periods', icon: '📅', page: 'GL' },
           { path: '/accounting/close-income-statement', label: 'Close Income Statement', icon: '🔐', page: 'GL' },
+          { path: '/budgets', label: 'Budgets', icon: '🎯', page: 'GL_BUDGETS' },
         ],
       },
       {

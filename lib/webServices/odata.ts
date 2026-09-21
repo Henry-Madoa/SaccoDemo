@@ -15,8 +15,11 @@
  */
 import {
   resolveService, resolvePublished, assertReadable, assertWritable, assertProcedure, readRows, readOne, createRow, modifyRow, deleteRow,
-  coerceArgs, etagOf, fieldSql, toSqlValue, WsError, type Condition, type ReadOptions,
+  coerceArgs, etagOf, fieldSql, toSqlValue, WsError, assertKeyAllows, type Condition, type ReadOptions,
 } from './index.ts';
+
+/** Codeunit procedures named like a lookup are reads for a read-only key; anything else writes. */
+const READ_LIKE = /^(Get|Read|List|Find|Is|Has|Check|Calculate|Preview)/i;
 import { keyField, type WsField, type WsPage, type WsQuery, type WsCodeunit, type WsType, type WsContext } from './objects.ts';
 import type { SessionUser } from '../types.ts';
 
@@ -229,6 +232,7 @@ export async function handleOData(request: Request, segments: string[], user: Se
       const cu = resolved.object as WsCodeunit;
       const proc = cu.procedures.find((p) => p.name.toLowerCase() === procName.toLowerCase());
       if (!proc) return odataError(404, 'NotFound', `Procedure ${procName} is not defined on ${svcName}`);
+      assertKeyAllows(user, resolved.service.service_name, !READ_LIKE.test(proc.name));
       assertProcedure(user, proc);
       const body = await readJson(request);
       const args = coerceArgs(proc, body);
@@ -241,6 +245,7 @@ export async function handleOData(request: Request, segments: string[], user: Se
   if (!resolved) return odataError(404, 'NotFound', `Resource not found for the segment '${set}'.`);
   const { service, object } = resolved;
   if (object.kind === 'CODEUNIT') return odataError(400, 'BadRequest', `${service.service_name} is a codeunit — call its procedures with POST ${service.service_name}_<Procedure>`);
+  assertKeyAllows(user, service.service_name, method !== 'GET');
   const o = object as WsPage | WsQuery;
   const base = { serviceName: service.service_name };
   const context = `${baseUrl}/$metadata#${service.service_name}`;

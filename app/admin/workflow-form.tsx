@@ -22,7 +22,7 @@ interface RelationOptions {
   loanProduct?: LoanProduct[];
 }
 
-const relationLabel = (relation: DocumentFieldRelation, row: { code?: string; name?: string; description?: string }) =>
+const relationLabel = (relation: DocumentFieldRelation, row: { code?: string | null; name?: string; description?: string }) =>
   ('code' in row && row.code ? `${row.code} — ` : '') + (row.name ?? row.description ?? '');
 
 interface ConditionRow {
@@ -196,7 +196,7 @@ export function WorkflowFormButton({
                     </td>
                     <td>
                       {options ? (
-                        <SearchableSelect<{ id: number; code?: string; name?: string; description?: string }>
+                        <SearchableSelect<{ id: number; code?: string | null; name?: string; description?: string }>
                           name={`conditionValue${i}`} ariaLabel="Value"
                           items={options} getValue={(o) => String(o.id)}
                           getLabel={(o) => (relation ? relationLabel(relation, o) : '')}
@@ -209,7 +209,7 @@ export function WorkflowFormButton({
                     <td>
                       {row.operator === 'BETWEEN' ? (
                         options ? (
-                          <SearchableSelect<{ id: number; code?: string; name?: string; description?: string }>
+                          <SearchableSelect<{ id: number; code?: string | null; name?: string; description?: string }>
                             name={`conditionValue2_${i}`} ariaLabel="Value 2"
                             items={options} getValue={(o) => String(o.id)}
                             getLabel={(o) => (relation ? relationLabel(relation, o) : '')}

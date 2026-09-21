@@ -85,8 +85,8 @@ export const listCollateralApplications = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'a.no DESC');
   return all<CollateralApplicationWithDetails>(
     `${SELECT_APPLICATION}
-     WHERE (a.no LIKE @like OR a.serial_reg_no LIKE @like OR m.member_no LIKE @like
-            OR m.first_name LIKE @like OR m.last_name LIKE @like)
+     WHERE (a.no ILIKE @like OR a.serial_reg_no ILIKE @like OR m.member_no ILIKE @like
+            OR m.first_name ILIKE @like OR m.last_name ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,
@@ -206,7 +206,7 @@ export async function createCollateralApplication(
   return { no };
 }
 
-export interface UpdateCollateralApplicationInput extends Partial<CreateCollateralApplicationInput> {}
+export type UpdateCollateralApplicationInput = Partial<CreateCollateralApplicationInput>;
 
 export async function updateCollateralApplication(
   no: string, body: UpdateCollateralApplicationInput, user: Actor,

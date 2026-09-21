@@ -53,7 +53,7 @@ export const listCustomers = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'c.no');
   return all<CustomerListRow>(
     `${SELECT_ROW}
-     WHERE (c.no LIKE @like OR c.name LIKE @like OR c.city LIKE @like OR c.phone LIKE @like)
+     WHERE (c.no ILIKE @like OR c.name ILIKE @like OR c.city ILIKE @like OR c.phone ILIKE @like)
        ${clause}
      ${orderBy}`,
     { like: `%${String(search).trim()}%`, today: today(), ...params },

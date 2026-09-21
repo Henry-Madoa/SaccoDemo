@@ -220,7 +220,7 @@ export function NewPurchaseDocumentButton({ documentType, ...rest }: PurchaseDoc
           onClose={() => setOpen(false)}
           onSubmit={(v) => requestPurchaseDocument(v, lines)}
           submitLabel="Create" successTitle="Purchase document created"
-          successDetail={(d) => `${d.no} created — submit it for approval`}
+          successDetail={(d) => `${d.no} created — submit it for approval`} redirectTo={(d) => `/payables/documents/${d.no}`}
         >
           <DocFields documentType={documentType} {...rest} lines={lines} setLines={setLines} />
         </FormModal>

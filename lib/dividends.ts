@@ -99,7 +99,7 @@ export const listDividends = (
   const orderBy = buildOrderClause(DIVIDEND_SORT_COLUMNS, sort, 'd.no DESC');
   return all<DividendListRow>(
     `${SELECT_ROW}
-     WHERE (d.no LIKE @like OR d.description LIKE @like)
+     WHERE (d.no ILIKE @like OR d.description ILIKE @like)
        ${view === 'all' ? '' : `AND ${VIEW_CLAUSE[view]}`}
        ${clause}
      ${orderBy}`,
@@ -173,7 +173,7 @@ export const listDividendLines = (
      JOIN savings_product sp ON sp.id = l.product_id
      LEFT JOIN savings_account da ON da.id = l.destination_account_id
      WHERE l.dividend_id = @dividendId
-       AND (l.member_no LIKE @like OR l.member_name LIKE @like OR l.account_no LIKE @like)
+       AND (l.member_no ILIKE @like OR l.member_name ILIKE @like OR l.account_no ILIKE @like)
        ${onlyEarning ? 'AND l.net_amount <> 0' : ''}
      ORDER BY l.member_no, l.account_no
      LIMIT @limit`,
@@ -1456,6 +1456,9 @@ async function postPayoutChunk(
   // participating products, both posting to their FOSA) stay in step.
   const balances = new Map<number, Cents>();
   for (const l of creditable) balances.set(l.destination_account_id!, Number(l.destination_balance ?? 0));
+  // What each account started the chunk at — the balance write below is relative to it, so a
+  // teller moving the same account mid-run cannot be overwritten by this snapshot.
+  const openings = new Map<number, Cents>(balances);
 
   /** A member ledger entry to write — buffered so the whole chunk goes back in one statement. */
   interface Movement {
@@ -1584,7 +1587,7 @@ async function postPayoutChunk(
         const line = lineById.get(Number(b.dividend_line_id));
         if (!line?.destination_control_id) continue;
         const amount = Math.abs(Number(b.amount));
-        if (!balances.has(Number(b.target_account_id))) balances.set(Number(b.target_account_id), Number(b.balance));
+        if (!balances.has(Number(b.target_account_id))) { balances.set(Number(b.target_account_id), Number(b.balance)); openings.set(Number(b.target_account_id), Number(b.balance)); }
         move({
           accountId: line.destination_account_id!, memberId: line.member_id, amount: -amount,
           txnType: 'TRANSFER', narration: b.description, journalId: boostJournal.id,
@@ -1628,15 +1631,17 @@ async function postPayoutChunk(
     txnRows,
   );
 
-  // Balances, in one statement. A credit also wakes a dormant account, exactly as a deposit does.
-  const finals = [...balances.entries()];
+  // Balances, in one statement, as deltas off each account's opening balance (never an absolute
+  // figure — see lib/savings.ts applyBalance). A credit also wakes a dormant account, exactly as
+  // a deposit does.
+  const finals = [...balances.entries()].map(([id, balance]) => [id, balance - (openings.get(id) ?? 0)] as const).filter(([, delta]) => delta !== 0);
   if (finals.length) {
     await run(
-      `UPDATE savings_account sa SET balance = v.balance, last_activity = ?, version = sa.version + 1,
+      `UPDATE savings_account sa SET balance = sa.balance + v.delta, last_activity = ?, version = sa.version + 1,
          status = CASE WHEN sa.status = 'DORMANT' THEN 'ACTIVE' ELSE sa.status END
-       FROM (VALUES ${finals.map(() => '(?::int, ?::bigint)').join(', ')}) AS v(id, balance)
+       FROM (VALUES ${finals.map(() => '(?::int, ?::bigint)').join(', ')}) AS v(id, delta)
        WHERE sa.id = v.id`,
-      valueDate, ...finals.flatMap(([id, balance]) => [id, balance]),
+      valueDate, ...finals.flatMap(([id, delta]) => [id, delta]),
     );
   }
 

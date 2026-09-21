@@ -6,6 +6,7 @@ import { useToast } from './toast';
 import { useFormat } from './format-provider';
 import { saveFosaDenominations } from '@/app/actions/cashManagement';
 import { saveTellerDenominations } from '@/app/actions/tellerTransactions';
+import { saveTillCount } from '@/app/actions/tillClosings';
 import type { DenominationDocumentKind, DenominationLine } from '@/lib/types';
 
 /**
@@ -14,13 +15,17 @@ import type { DenominationDocumentKind, DenominationLine } from '@/lib/types';
  * "Save breakdown" persists the non-zero rows through the matching server action.
  */
 export function DenominationGrid({
-  kind, docNo, lines, amount, editable,
+  kind, docNo, lines, amount, editable, amountLabel = 'Document amount', varianceMode = false,
 }: {
   kind: DenominationDocumentKind;
   docNo: string;
   lines: DenominationLine[];
   amount: number;
   editable: boolean;
+  /** What `amount` is called in the footer — a till count compares against the "System balance". */
+  amountLabel?: string;
+  /** A till count is allowed to differ from `amount`: the difference is the variance, not an error. */
+  varianceMode?: boolean;
 }) {
   const { cur } = useFormat();
   const toast = useToast();
@@ -42,7 +47,7 @@ export function DenominationGrid({
       const rows = lines
         .map((l) => ({ denominationId: l.denomination_id, quantity: qty[l.denomination_id] || 0 }))
         .filter((r) => r.quantity > 0);
-      const action = kind === 'FOSA' ? saveFosaDenominations : saveTellerDenominations;
+      const action = kind === 'FOSA' ? saveFosaDenominations : kind === 'TELLER' ? saveTellerDenominations : saveTillCount;
       const res = await action(docNo, rows);
       if (!res.ok) { toast('Could not save breakdown', res.error, 'err'); return; }
       toast('Denomination breakdown saved', undefined, 'ok');
@@ -86,18 +91,19 @@ export function DenominationGrid({
           <tr>
             <td colSpan={3} className="num"><b>Breakdown total</b></td>
             <td className="num">
-              <b style={{ color: balanced ? undefined : 'var(--bad, #c0392b)' }}>{cur(total)}</b>
+              <b style={{ color: balanced || varianceMode ? undefined : 'var(--bad, #c0392b)' }}>{cur(total)}</b>
             </td>
           </tr>
         </tfoot>
       </table>
       <div className="tiny" style={{ marginTop: 6 }}>
-        Document amount {cur(amount)} — {balanced ? 'breakdown balances' : `off by ${cur(Math.abs(total - amount))}`}
+        {amountLabel} {cur(amount)} — {balanced ? (varianceMode ? 'the count agrees' : 'breakdown balances')
+          : varianceMode ? `${total < amount ? 'short' : 'over'} by ${cur(Math.abs(total - amount))}` : `off by ${cur(Math.abs(total - amount))}`}
       </div>
       {editable ? (
         <div className="inline" style={{ marginTop: 10 }}>
           <button type="button" className="btn sm" disabled={busy} onClick={save}>
-            {busy ? 'Saving…' : 'Save breakdown'}
+            {busy ? 'Saving…' : varianceMode ? 'Save count' : 'Save breakdown'}
           </button>
         </div>
       ) : null}

@@ -109,7 +109,7 @@ export function NewEditRequestButton({ members }: {
           }}
           submitLabel="Start request"
           successTitle="Edit request created"
-          successDetail={(d) => `${d.no} is open for editing`}
+          successDetail={(d) => `${d.no} is open for editing`} redirectTo={(d) => `/member-edits/view/${d.no}`}
         >
           <MemberSelect id="f_memberId" name="memberId" members={members} value={memberId}
             onChange={setMemberId} required />

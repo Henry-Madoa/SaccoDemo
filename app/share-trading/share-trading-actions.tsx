@@ -99,7 +99,7 @@ export function NewWindowButton({ lookups }: { lookups: WindowLookups }) {
       <button type="button" className="btn" onClick={() => setOpen(true)}>New trading window</button>
       {open ? (
         <FormModal title="New share trading window" wide onClose={() => setOpen(false)} onSubmit={createShareWindowRequest}
-          submitLabel="Save" successTitle="Trading window created" successDetail={(d) => `${d.no} saved — publish it to open the market`}>
+          submitLabel="Save" successTitle="Trading window created" successDetail={(d) => `${d.no} saved — publish it to open the market`} redirectTo={(d) => `/share-trading/windows/${d.no}`}>
           <WindowFields lookups={lookups} />
         </FormModal>
       ) : null}
@@ -286,7 +286,7 @@ export function NewFloatingButton({ lookups }: { lookups: FloatingLookups }) {
       <button type="button" className="btn" onClick={() => setOpen(true)}>Float shares</button>
       {open ? (
         <FormModal title="Float shares for sale" wide onClose={() => setOpen(false)} onSubmit={requestShareFloating}
-          submitLabel="Save" successTitle="Floating captured" successDetail={(d) => `${d.no} saved — send it for approval when ready`}>
+          submitLabel="Save" successTitle="Floating captured" successDetail={(d) => `${d.no} saved — send it for approval when ready`} redirectTo={(d) => `/share-trading/view/${d.no}`}>
           <FloatingFields lookups={lookups} />
         </FormModal>
       ) : null}

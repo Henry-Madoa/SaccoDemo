@@ -24,6 +24,7 @@ import {
 } from './db.ts';
 import { AppError } from './errors.ts';
 import { postJournal } from './accounting.ts';
+import { lockAccounts, applyBalance } from './savings.ts';
 import { getJournal, type JournalDetail } from './gl.ts';
 import { getOrg } from './org.ts';
 import {
@@ -111,9 +112,9 @@ export const listInterAccountTransfers = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 't.no DESC');
   return all<InterAccountTransferView>(
     `${SELECT_ROW}
-     WHERE (t.no LIKE @like OR sm.member_no LIKE @like OR sm.first_name LIKE @like OR sm.last_name LIKE @like
-        OR dm.member_no LIKE @like OR dm.first_name LIKE @like OR dm.last_name LIKE @like
-        OR ssa.account_no LIKE @like OR dsa.account_no LIKE @like)
+     WHERE (t.no ILIKE @like OR sm.member_no ILIKE @like OR sm.first_name ILIKE @like OR sm.last_name ILIKE @like
+        OR dm.member_no ILIKE @like OR dm.first_name ILIKE @like OR dm.last_name ILIKE @like
+        OR ssa.account_no ILIKE @like OR dsa.account_no ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,
@@ -396,23 +397,17 @@ export async function postInterAccountTransfer(
     if (req.posted) throw new AppError('This transfer has already been posted', 'VALIDATION');
     if (req.status !== 'Approved') throw new AppError('Only an approved transfer can be posted', 'VALIDATION');
     await assertMemberNotDormant(req.source_member_id, 'an inter-account transfer');
+    // Both accounts locked (in id order) before the funds test, so assertTransferable() below
+    // reads balances nothing else can move until this transaction ends.
+    const locked = await lockAccounts([req.source_account_id, req.destination_account_id]);
+    const source = locked.get(req.source_account_id);
+    const dest = locked.get(req.destination_account_id);
+    if (!source || !dest) throw new AppError('Savings account not found', 'NOT_FOUND');
     const { chargeAmount, chargeId } = await assertTransferable({
       sourceMemberId: req.source_member_id, sourceAccountId: req.source_account_id,
       destinationMemberId: req.destination_member_id, destinationAccountId: req.destination_account_id,
       amountType: req.amount_type, amount: req.amount,
     });
-
-    const source = await one<{ balance: Cents; account_no: string; gl_control_id: number }>(
-      `SELECT sa.balance, sa.account_no, sp.gl_control_id
-       FROM savings_account sa JOIN savings_product sp ON sp.id = sa.product_id WHERE sa.id = ?`,
-      req.source_account_id,
-    );
-    const dest = await one<{ balance: Cents; account_no: string; gl_control_id: number }>(
-      `SELECT sa.balance, sa.account_no, sp.gl_control_id
-       FROM savings_account sa JOIN savings_product sp ON sp.id = sa.product_id WHERE sa.id = ?`,
-      req.destination_account_id,
-    );
-    if (!source || !dest) throw new AppError('Savings account not found', 'NOT_FOUND');
 
     const amount = Number(req.amount);
     const vd = await resolvePostingDate(user);
@@ -434,8 +429,7 @@ export async function postInterAccountTransfer(
       ],
     });
 
-    const newSourceBal = source.balance - amount;
-    await run('UPDATE savings_account SET balance = ?, last_activity = ?, version = version + 1 WHERE id = ?', newSourceBal, vd, req.source_account_id);
+    const newSourceBal = await applyBalance(source, -amount, { activityDate: vd });
     await run(
       `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id,
          amount, running_balance, channel, description, journal_id, created_by)
@@ -444,8 +438,7 @@ export async function postInterAccountTransfer(
       req.source_account_id, -amount, newSourceBal, 'TRANSFER', narration, j.id, user.username,
     );
 
-    const newDestBal = dest.balance + amount;
-    await run('UPDATE savings_account SET balance = ?, last_activity = ?, version = version + 1 WHERE id = ?', newDestBal, vd, req.destination_account_id);
+    const newDestBal = await applyBalance(dest, amount, { activityDate: vd, reactivateDormant: true });
     await run(
       `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id,
          amount, running_balance, channel, description, journal_id, created_by)
@@ -466,8 +459,7 @@ export async function postInterAccountTransfer(
       });
       if (posted) {
         charged = posted.charges.reduce((sum, c) => sum + c.amount, 0);
-        sourceBalance -= charged;
-        await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', sourceBalance, vd, req.source_account_id);
+        sourceBalance = await applyBalance(source, -charged, { activityDate: vd });
         await run(
           `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id,
              amount, running_balance, channel, description, journal_id, created_by)

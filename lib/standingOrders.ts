@@ -32,6 +32,7 @@ import {
 } from './db.ts';
 import { AppError, PostingError } from './errors.ts';
 import { postJournal } from './accounting.ts';
+import { lockAccount, lockAccounts, applyBalance } from './savings.ts';
 import { postTransactionCharges, previewTransactionChargeById } from './charges.ts';
 import { repay } from './loanService.ts';
 import { addMonths } from './loans.ts';
@@ -103,7 +104,7 @@ export const listStandingOrders = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 's.no DESC');
   return all<StandingOrderWithDimensions>(
     `${SELECT_ORDER}
-     WHERE (s.no LIKE @like OR m.first_name LIKE @like OR m.last_name LIKE @like OR m.member_no LIKE @like)
+     WHERE (s.no ILIKE @like OR m.first_name ILIKE @like OR m.last_name ILIKE @like OR m.member_no ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,
@@ -524,11 +525,14 @@ async function processOne(no: string, dateStr: IsoDate, user: Actor): Promise<St
     if (o.last_run_date === dateStr) return null;
     if (!isDueToday(o, dateStr)) return null;
 
-    const account = await one<{ balance: Cents; hold_amount: Cents; min_balance: Cents; account_no: string; status: string }>(
-      `SELECT sa.balance, sa.hold_amount, sp.min_balance, sa.account_no, sa.status
-       FROM savings_account sa JOIN savings_product sp ON sp.id = sa.product_id WHERE sa.id = ?`,
-      o.account_id,
+    // Source (and, for an internal order, destination) locked for the rest of this transaction,
+    // in id order — a teller mid-withdrawal on the same account waits for this run, or this run
+    // waits for them, and the available balance below is the one the posting really has.
+    const locked = await lockAccounts(
+      o.standing_order_class === 'INTERNAL' && o.destination_account_id
+        ? [o.account_id, o.destination_account_id] : [o.account_id],
     );
+    const account = locked.get(o.account_id);
     if (!account || account.status !== 'ACTIVE') {
       return { no, action: 'NONE', posted: 0, charged: 0, note: 'Source account is not active' };
     }
@@ -556,11 +560,7 @@ async function processOne(no: string, dateStr: IsoDate, user: Actor): Promise<St
     try {
       if (o.standing_order_class === 'INTERNAL') {
         await assertMemberNotDormant(o.member_id, 'a standing order');
-        const dest = await one<{ balance: Cents; account_no: string; gl_control_id: number; status: string }>(
-          `SELECT sa.balance, sa.account_no, sp.gl_control_id, sa.status
-           FROM savings_account sa JOIN savings_product sp ON sp.id = sa.product_id WHERE sa.id = ?`,
-          o.destination_account_id,
-        );
+        const dest = o.destination_account_id ? locked.get(o.destination_account_id) : undefined;
         if (!dest || dest.status !== 'ACTIVE') {
           return { no, action: 'NONE', posted: 0, charged: 0, note: 'Destination account is not active' };
         }
@@ -572,8 +572,7 @@ async function processOne(no: string, dateStr: IsoDate, user: Actor): Promise<St
             { account: dest.gl_control_id, debit: 0, credit: postingAmount },
           ],
         });
-        const newSourceBal = account.balance - postingAmount;
-        await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', newSourceBal, dateStr, o.account_id);
+        const newSourceBal = await applyBalance(account, -postingAmount, { activityDate: dateStr });
         await run(
           `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id,
              savings_account_id, amount, running_balance, channel, description, journal_id, created_by)
@@ -581,8 +580,7 @@ async function processOne(no: string, dateStr: IsoDate, user: Actor): Promise<St
           await nextSequence('TXN'), dateStr, new Date().toISOString(), 'SAVINGS', 'WITHDRAWAL', o.member_id,
           o.account_id, -postingAmount, newSourceBal, 'SYSTEM', description, j.id, user.username,
         );
-        const newDestBal = dest.balance + postingAmount;
-        await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', newDestBal, dateStr, o.destination_account_id);
+        const newDestBal = await applyBalance(dest, postingAmount, { activityDate: dateStr, reactivateDormant: true });
         await run(
           `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id,
              savings_account_id, amount, running_balance, channel, description, journal_id, created_by)
@@ -610,8 +608,7 @@ async function processOne(no: string, dateStr: IsoDate, user: Actor): Promise<St
             { account: bankAccount.gl_account_id, debit: 0, credit: postingAmount },
           ],
         });
-        const newSourceBal = account.balance - postingAmount;
-        await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', newSourceBal, dateStr, o.account_id);
+        const newSourceBal = await applyBalance(account, -postingAmount, { activityDate: dateStr });
         await run(
           `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id,
              savings_account_id, amount, running_balance, channel, description, journal_id, created_by)
@@ -641,9 +638,10 @@ async function processOne(no: string, dateStr: IsoDate, user: Actor): Promise<St
       });
       if (posted) {
         charged = posted.charges.reduce((sum, c) => sum + c.amount, 0);
-        const acctNow = await one<{ balance: Cents }>('SELECT balance FROM savings_account WHERE id = ?', o.account_id);
-        const newBalance = acctNow!.balance - charged;
-        await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', newBalance, dateStr, o.account_id);
+        // Re-read rather than reuse `account`: the LOAN branch's repay() moved the balance (and
+        // the version) through its own lock on the same row inside this transaction.
+        const acctNow = (await lockAccount(o.account_id))!;
+        const newBalance = await applyBalance(acctNow, -charged, { activityDate: dateStr });
         await run(
           `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id,
              savings_account_id, amount, running_balance, channel, description, journal_id, created_by)

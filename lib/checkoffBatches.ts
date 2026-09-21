@@ -87,7 +87,7 @@ export const listCheckoffBatches = (
   { view, search = '' }: ListCheckoffBatchOptions = {},
 ): Promise<CheckoffBatchWithDetails[]> => all<CheckoffBatchWithDetails>(
   `${SELECT_BATCH}
-   WHERE (b.no LIKE @like OR e.code LIKE @like OR e.name LIKE @like)
+   WHERE (b.no ILIKE @like OR e.code ILIKE @like OR e.name ILIKE @like)
      ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
    ORDER BY b.no DESC`,
   { like: `%${String(search).trim()}%` },

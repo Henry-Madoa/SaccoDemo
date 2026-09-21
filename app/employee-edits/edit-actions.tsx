@@ -50,7 +50,7 @@ export function NewEditRequestButton({ employees, self, initialEmployeeId, autoO
           }}
           submitLabel="Start request"
           successTitle="Edit request created"
-          successDetail={(d) => `${d.no} is open for editing`}
+          successDetail={(d) => `${d.no} is open for editing`} redirectTo={(d) => `/employee-edits/view/${d.no}`}
         >
           {self ? (
             <div className="note">

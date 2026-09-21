@@ -280,7 +280,7 @@ export const listShareFloatings = ({ view = 'all', search = '', filters = [], so
   return all<ShareFloatingView>(
     `${SELECT_FLOATING}
      WHERE ${VIEW_CLAUSE[view]}
-       AND (f.no LIKE @like OR m.member_no LIKE @like OR m.first_name LIKE @like OR m.last_name LIKE @like OR sa.account_no LIKE @like)
+       AND (f.no ILIKE @like OR m.member_no ILIKE @like OR m.first_name ILIKE @like OR m.last_name ILIKE @like OR sa.account_no ILIKE @like)
        ${memberId ? 'AND f.member_id = @memberId' : ''}
        ${clause}
      ${orderBy} LIMIT 500`,

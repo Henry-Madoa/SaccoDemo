@@ -79,8 +79,8 @@ export function listCollateralRegister(
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'r.no DESC');
   return all<CollateralRegisterRow>(
     `${SELECT_REGISTER}
-     WHERE (r.no LIKE @like OR r.serial_reg_no LIKE @like OR m.member_no LIKE @like
-            OR m.first_name LIKE @like OR m.last_name LIKE @like)
+     WHERE (r.no ILIKE @like OR r.serial_reg_no ILIKE @like OR m.member_no ILIKE @like
+            OR m.first_name ILIKE @like OR m.last_name ILIKE @like)
        ${clause}
      ${orderBy}`,
     { like: `%${String(search).trim()}%`, ...params },

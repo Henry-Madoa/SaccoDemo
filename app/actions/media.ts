@@ -23,6 +23,7 @@ import type {
 /** The action that governs writing media onto each kind of record. */
 const WRITE_ACTION: Record<UploadKind, ActionKey> = {
   logo: 'ADMIN_ORG_MANAGE',
+  ceo_signature: 'ADMIN_ORG_MANAGE',
   photo: 'MEMBERS_UPDATE',
   attachment: 'MEMBERS_UPDATE',
   id_front: 'MEMBERS_UPDATE',
@@ -82,6 +83,23 @@ export async function saveOrgLogo(file: UploadedFile | null): Promise<ActionResu
       await destroyAsset(previous);
     }
     revalidatePath('/', 'layout');
+    return org;
+  });
+}
+
+/** Company Information "Signature" — saved on its own, exactly like the logo. */
+export async function saveOrgCeoSignature(file: UploadedFile | null): Promise<ActionResult<Organisation>> {
+  return actionResult(async () => {
+    const user = await requireAction('ADMIN_ORG_MANAGE');
+    const previous = (await getOrg())?.ceo_signature ?? null;
+    let ceo_signature: string | null = null;
+    if (file) {
+      const asset = await verifyUpload(file.publicId, 'ceo_signature', file.resourceType);
+      ceo_signature = asset.public_id;
+    }
+    const org = await updateOrg({ ceo_signature }, user);
+    if (previous && previous !== ceo_signature) await destroyAsset(previous);
+    revalidatePath('/admin');
     return org;
   });
 }

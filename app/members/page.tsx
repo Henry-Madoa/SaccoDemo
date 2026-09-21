@@ -15,7 +15,7 @@ import { SearchInput } from '@/components/ui/filters';
 import { DynamicFilterBar } from '@/components/ui/dynamic-filter';
 import { SortLink } from '@/components/ui/sort-link';
 import { Money } from '@/components/ui/money';
-import { formatDate } from '@/lib/format';
+import { formatDate, codedName } from '@/lib/format';
 import { ExportButton } from '@/components/ui/export-button';
 import type { MemberStatus } from '@/lib/types';
 
@@ -62,8 +62,8 @@ export default async function MembersPage({ searchParams }: {
   // the synthetic condition a tab adds above.
   const fields = MEMBER_FILTER_FIELDS.filter((f) => f.key !== 'status').map((f) => (
     f.key === 'member_category_id' ? { ...f, options: categories.map((c) => ({ value: c.id, label: c.description })) }
-      : f.key === 'county_id' ? { ...f, options: counties.map((c) => ({ value: c.id, label: c.name })) }
-        : f.key === 'sub_county_id' ? { ...f, options: subCounties.map((c) => ({ value: c.id, label: c.name })) }
+      : f.key === 'county_id' ? { ...f, options: counties.map((c) => ({ value: c.id, label: codedName(c) })) }
+        : f.key === 'sub_county_id' ? { ...f, options: subCounties.map((c) => ({ value: c.id, label: codedName(c) })) }
           : f.key === 'global_dimension_1_id' ? { ...f, label: caption1, options: gd1Values.map((d) => ({ value: d.id, label: `${d.code} — ${d.name}` })) }
             : f.key === 'global_dimension_2_id' ? { ...f, label: caption2, options: gd2Values.map((d) => ({ value: d.id, label: `${d.code} — ${d.name}` })) }
               : f

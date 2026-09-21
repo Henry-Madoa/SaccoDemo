@@ -355,7 +355,7 @@ function NewChangeForm({ loans, presetLoanId, onClose }: {
       onSubmit={(values) => requestGuarantorChange(Number(values.loanId))}
       submitLabel="Open document"
       successTitle="Guarantor change opened"
-      successDetail={(d) => `${d.no} saved — release or substitute guarantors, then send it for approval`}
+      successDetail={(d) => `${d.no} saved — release or substitute guarantors, then send it for approval`} redirectTo={(d) => `/guarantor-changes/view/${d.no}`}
     >
       <SearchableSelect id="f_loanId" name="loanId" label="Loan" required
         items={loans} getValue={(l) => String(l.id)}

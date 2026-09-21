@@ -202,7 +202,7 @@ export function NewSalesDocumentButton({ documentType, ...rest }: SalesDocLookup
           onClose={() => setOpen(false)}
           onSubmit={(v) => requestSalesDocument(v, lines)}
           submitLabel="Create" successTitle="Sales document created"
-          successDetail={(d) => `${d.no} created — submit it for approval`}
+          successDetail={(d) => `${d.no} created — submit it for approval`} redirectTo={(d) => `/receivables/documents/${d.no}`}
         >
           <DocFields documentType={documentType} {...rest} lines={lines} setLines={setLines} />
         </FormModal>

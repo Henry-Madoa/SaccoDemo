@@ -97,7 +97,7 @@ export const listFaJournalLines = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'faj.no DESC');
   return all<FaJournalLineView>(
     `${SELECT_ROW}
-     WHERE (faj.no LIKE @like OR fa.no LIKE @like OR fa.description LIKE @like)
+     WHERE (faj.no ILIKE @like OR fa.no ILIKE @like OR fa.description ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,

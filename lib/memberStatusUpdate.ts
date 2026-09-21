@@ -24,6 +24,7 @@ import {
   one, all, run, tx, nextSequence, audit,
 } from './db.ts';
 import { postTransactionCharges, previewTransactionCharges } from './charges.ts';
+import { applyBalance } from './savings.ts';
 import { today } from './format.ts';
 import { resolvePostingDate } from './postingDates.ts';
 import { getOrg } from './org.ts';
@@ -42,6 +43,7 @@ interface CandidateMember {
 
 interface DepositAccount {
   id: number;
+  version: number;
   account_no: string;
   balance: Cents;
   hold_amount: Cents;
@@ -61,13 +63,13 @@ const listCandidateMembers = (): Promise<CandidateMember[]> =>
 
 /** The member's own Non-Withdrawable Deposit account — same lookup as
  *  lib/entranceFeeRecovery.ts's getDepositAccount(). */
-const getDepositAccount = (memberId: number): Promise<DepositAccount | undefined> =>
+const getDepositAccount = (memberId: number, lock = false): Promise<DepositAccount | undefined> =>
   one<DepositAccount>(
-    `SELECT sa.id, sa.account_no, sa.balance, sa.hold_amount, p.min_balance, p.gl_control_id,
+    `SELECT sa.id, sa.version, sa.account_no, sa.balance, sa.hold_amount, p.min_balance, p.gl_control_id,
             sa.last_activity, sa.opened_date
      FROM savings_account sa JOIN savings_product p ON p.id = sa.product_id
      WHERE sa.member_id = ? AND sa.status = 'ACTIVE' AND p.category = 'NON WITHDRAWABLE DEPOSIT'
-     ORDER BY sa.id LIMIT 1`,
+     ORDER BY sa.id LIMIT 1${lock ? ' FOR UPDATE OF sa' : ''}`,
     memberId,
   );
 
@@ -128,7 +130,9 @@ export async function listMemberStatusUpdateCandidates(): Promise<MemberStatusUp
  *  run has nothing to do to. */
 async function processOne(m: CandidateMember, dormancyDays: number, user: Actor): Promise<MemberStatusUpdateResult | null> {
   return tx(async () => {
-    const account = await getDepositAccount(m.id);
+    // Locked: the reactivation charge is tested and taken against a balance a teller cannot move
+    // underneath this run.
+    const account = await getDepositAccount(m.id, true);
     const { action, reactivationCharge } = await resolveAction(m, account, dormancyDays);
 
     if (action === 'NONE') return null;
@@ -157,8 +161,7 @@ async function processOne(m: CandidateMember, dormancyDays: number, user: Actor)
       });
       if (posted) {
         charged = posted.charges.reduce((sum, c) => sum + c.amount, 0);
-        const newBalance = account!.balance - charged;
-        await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', newBalance, vd, account!.id);
+        const newBalance = await applyBalance(account!, -charged, { activityDate: vd });
         await run(
           `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id,
              savings_account_id, amount, running_balance, channel, description, journal_id, created_by)

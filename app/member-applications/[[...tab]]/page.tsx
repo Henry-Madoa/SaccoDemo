@@ -5,6 +5,7 @@ import {
   listMemberApplications, hasAnyMemberApplications, APPLICATION_FILTER_FIELDS, type MemberApplicationView,
 } from '@/lib/memberApplications';
 import { listActiveMemberCategories, listActiveCounties, listActiveSubCounties, listActiveDimensionValues } from '@/lib/pool';
+import { codedName } from '@/lib/format';
 import { getDimensionCaptions } from '@/lib/org';
 import { parseFilters } from '@/lib/listFilters';
 import { parseSort } from '@/lib/listSort';
@@ -51,7 +52,7 @@ export default async function MemberApplicationsPage({ params, searchParams }: {
     ]);
   const fields = APPLICATION_FILTER_FIELDS.map((f) => (
     f.key === 'member_category_id' ? { ...f, options: categories.map((c) => ({ value: c.id, label: c.description })) }
-      : f.key === 'county_id' ? { ...f, options: counties.map((c) => ({ value: c.id, label: c.name })) }
+      : f.key === 'county_id' ? { ...f, options: counties.map((c) => ({ value: c.id, label: codedName(c) })) }
         : f.key === 'sub_county_id' ? { ...f, options: subCounties.map((c) => ({ value: c.id, label: c.name })) }
           : f.key === 'global_dimension_1_id' ? { ...f, label: caption1, options: gd1Values.map((d) => ({ value: d.id, label: `${d.code} — ${d.name}` })) }
             : f.key === 'global_dimension_2_id' ? { ...f, label: caption2, options: gd2Values.map((d) => ({ value: d.id, label: `${d.code} — ${d.name}` })) }

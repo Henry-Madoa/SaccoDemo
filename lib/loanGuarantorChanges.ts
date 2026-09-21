@@ -79,8 +79,8 @@ export const listGuarantorChanges = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'c.no DESC');
   return all<LoanGuarantorChangeWithDetails>(
     `${SELECT_CHANGE}
-     WHERE (c.no LIKE @like OR l.loan_no LIKE @like OR m.member_no LIKE @like
-            OR m.first_name LIKE @like OR m.last_name LIKE @like)
+     WHERE (c.no ILIKE @like OR l.loan_no ILIKE @like OR m.member_no ILIKE @like
+            OR m.first_name ILIKE @like OR m.last_name ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,

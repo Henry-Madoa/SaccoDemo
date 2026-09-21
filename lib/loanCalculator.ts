@@ -75,7 +75,7 @@ export function listLoanCalculators(
   const orderBy = buildOrderClause(LOAN_CALCULATOR_SORT_COLUMNS, sort, 'lc.id DESC');
   return all<LoanCalculatorListRow>(
     `${SELECT_ROW}
-     WHERE (lc.calc_no LIKE @like OR m.member_no LIKE @like OR m.first_name LIKE @like OR m.last_name LIKE @like)
+     WHERE (lc.calc_no ILIKE @like OR m.member_no ILIKE @like OR m.first_name ILIKE @like OR m.last_name ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy} LIMIT 300`,

@@ -45,6 +45,8 @@ export async function saveColumnLayoutLineRequest(id: number | null, v: FormValu
       columnHeader: str(v.columnHeader),
       columnType: str(v.columnType) as fr.ColumnLayoutLineInput['columnType'],
       amountType: str(v.amountType) || 'NET_AMOUNT',
+      ledgerEntryType: str(v.ledgerEntryType) || 'ENTRIES',
+      budgetName: str(v.budgetName) || null,
       formula: str(v.formula),
       comparisonDateFormula: str(v.comparisonDateFormula),
       show: str(v.show) || 'ALWAYS',

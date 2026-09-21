@@ -341,16 +341,19 @@ export function DuplicateColumnLayoutButton({ name, className = 'btn sm ghost' }
   );
 }
 
-export function ColumnLayoutLineButton({ layoutName, line, columnNos, className = 'btn', children }: {
+export function ColumnLayoutLineButton({ layoutName, line, columnNos, budgets = [], className = 'btn', children }: {
   layoutName: string;
   line?: ColumnLayout | null;
   columnNos: string[];
+  /** Budget names a Budget Entries column can read (Finance → Budgets). */
+  budgets?: string[];
   className?: string;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const l = line ?? null;
   const [columnType, setColumnType] = useState<string>(l?.column_type ?? 'NET_CHANGE');
+  const [ledgerEntryType, setLedgerEntryType] = useState<string>(l?.ledger_entry_type ?? 'ENTRIES');
   const isFormula = columnType === 'FORMULA';
   return (
     <>
@@ -372,6 +375,17 @@ export function ColumnLayoutLineButton({ layoutName, line, columnNos, className 
               options={COLUMN_TYPES} onChange={(e) => setColumnType(e.target.value)} />
             <Field name="amountType" label="Amount type" type="select" defaultValue={l?.amount_type ?? 'NET_AMOUNT'} options={AMOUNT_TYPES} />
           </div>
+          {!isFormula ? (
+            <div className="grid g2">
+              <Field name="ledgerEntryType" label="Ledger entry type" type="select" defaultValue={l?.ledger_entry_type ?? 'ENTRIES'}
+                options={[{ value: 'ENTRIES', label: 'Entries (actuals)' }, { value: 'BUDGET_ENTRIES', label: 'Budget entries' }]}
+                onChange={(e) => setLedgerEntryType(e.target.value)} />
+              {ledgerEntryType === 'BUDGET_ENTRIES' ? (
+                <Field name="budgetName" label="Budget" type="select" required defaultValue={l?.budget_name ?? ''}
+                  options={[{ value: '', label: 'Select…' }, ...budgets.map((b) => ({ value: b, label: b }))]} hint="Finance → Budgets" />
+              ) : null}
+            </div>
+          ) : null}
           {isFormula ? (
             <Field name="formula" label="Formula (over the other columns)" required defaultValue={l?.formula ?? ''}
               hint={`Columns available: ${columnNos.filter((c) => c !== l?.column_no).join(', ') || '—'} — e.g. (TY-LY)/LY*100`} />

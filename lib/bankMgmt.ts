@@ -150,7 +150,7 @@ export const listBankAccountLedgerEntries = (
   return all<BankAccountLedgerEntryWithJournal>(
     `SELECT bale.*, j.journal_no, j.source_module
      FROM bank_account_ledger_entry bale JOIN journal j ON j.id = bale.journal_id
-     WHERE (bale.description LIKE @like OR bale.document_no LIKE @like OR bale.external_document_no LIKE @like)
+     WHERE (bale.description ILIKE @like OR bale.document_no ILIKE @like OR bale.external_document_no ILIKE @like)
        ${bankAccountId ? 'AND bale.bank_account_id = @bankAccountId' : ''}
        ${from ? 'AND bale.posting_date >= @from' : ''}
        ${to ? 'AND bale.posting_date <= @to' : ''}

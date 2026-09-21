@@ -52,7 +52,7 @@ export const listVendors = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'v.no');
   return all<VendorListRow>(
     `${SELECT_ROW}
-     WHERE (v.no LIKE @like OR v.name LIKE @like OR v.city LIKE @like OR v.phone LIKE @like)
+     WHERE (v.no ILIKE @like OR v.name ILIKE @like OR v.city ILIKE @like OR v.phone ILIKE @like)
        ${clause}
      ${orderBy}`,
     { like: `%${String(search).trim()}%`, today: today(), ...params },

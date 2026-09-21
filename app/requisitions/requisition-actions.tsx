@@ -175,7 +175,7 @@ export function NewRequisitionButton({ type, lookups }: { type: RequisitionType;
       <button type="button" className="btn" onClick={() => { setLines([emptyLine(type)]); setOpen(true); }}>{label}</button>
       {open ? (
         <FormModal title={label} wide onClose={() => setOpen(false)} onSubmit={(v) => requestRequisition(type, v, lines)}
-          submitLabel="Save" successTitle="Requisition captured" successDetail={(d) => `${d.no} saved — send it for approval when ready`}>
+          submitLabel="Save" successTitle="Requisition captured" successDetail={(d) => `${d.no} saved — send it for approval when ready`} redirectTo={(d) => `/requisitions/view/${d.no}`}>
           <RequisitionFields type={type} lookups={lookups} lines={lines} setLines={setLines} />
         </FormModal>
       ) : null}

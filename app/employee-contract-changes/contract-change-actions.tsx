@@ -39,7 +39,7 @@ export function NewContractChangeButton({ employees, contractTypes, grades }: {
           onSubmit={requestContractChange}
           submitLabel="Save"
           successTitle="Request created"
-          successDetail={(d) => `${d.no} saved — send it for approval when ready`}
+          successDetail={(d) => `${d.no} saved — send it for approval when ready`} redirectTo={(d) => `/employee-contract-changes/view/${d.no}`}
         >
           <SearchableSelect id="f_employeeId" name="employeeId" label="Employee" required
             items={employees} getValue={(e) => String(e.id)} getLabel={(e) => `${e.employee_no} — ${e.first_name} ${e.last_name}`}

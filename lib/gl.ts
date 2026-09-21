@@ -11,7 +11,7 @@ import { buildOrderClause, type SortState } from './listSort.ts';
 import { addDaysIso } from './format.ts';
 import type {
   AccountingPeriod, Actor, BankAccount, BankAccountListRow, BankAccountLedgerEntryWithJournal,
-  BankReconciliation, BankReconciliationWorksheet, Cents, DormancyAgingRow, GlAccount, GlAccountStructureType,
+  BankReconciliation, BankReconciliationWorksheet, Cents, DormancyAgingRow, GlAccount, GlAccountStructureType, PrudentialClass,
   GlAccountType, IsoDate, Journal, JournalLineInput, JournalLineWithAccount, JournalListRow,
   JournalRelatedEntries, LedgerLine, PostedJournal, SubledgerEntryRow, TrialBalanceRow,
 } from './types.ts';
@@ -162,7 +162,7 @@ export function listJournals({ search = '', filters = [], sort = null }: ListJou
      LEFT JOIN member m ON m.id = j.member_id
      LEFT JOIN global_dimension_1_value gd1 ON gd1.id = j.global_dimension_1_id
      LEFT JOIN global_dimension_2_value gd2 ON gd2.id = j.global_dimension_2_id
-     WHERE (j.journal_no LIKE @like OR j.description LIKE @like OR j.reference LIKE @like)
+     WHERE (j.journal_no ILIKE @like OR j.description ILIKE @like OR j.reference ILIKE @like)
        ${clause}
      ${orderBy} LIMIT 200`,
     { like: `%${String(search).trim()}%`, ...params },
@@ -428,7 +428,7 @@ export const listGlAccounts = (
   const orderBy = buildOrderClause(GL_ACCOUNT_SORT_COLUMNS, sort, 'code');
   return all<GlAccount>(
     `SELECT * FROM gl_account
-     WHERE (code LIKE @like OR name LIKE @like)
+     WHERE (code ILIKE @like OR name ILIKE @like)
        ${clause}
      ${orderBy}`,
     { like: `%${String(search).trim()}%`, ...params },
@@ -467,10 +467,11 @@ export interface CreateGlAccountInput {
   parent_code?: string | null;
   account_type?: GlAccountStructureType;
   totaling?: string | null;
+  prudential_class?: PrudentialClass | null;
 }
 
 export async function createGlAccount(
-  { code, name, type, parent_code = null, account_type = 'POSTING', totaling = null }: CreateGlAccountInput,
+  { code, name, type, parent_code = null, account_type = 'POSTING', totaling = null, prudential_class = null }: CreateGlAccountInput,
   user: Actor,
 ): Promise<{ id: number }> {
   if (!code || !name || !type) throw new AppError('Code, name and type are required', 'VALIDATION');
@@ -480,8 +481,8 @@ export async function createGlAccount(
     throw new AppError('Account code already exists', 'DUPLICATE');
   }
   const info = await run(
-    'INSERT INTO gl_account (code, name, type, parent_code, is_postable, account_type, totaling) VALUES (?,?,?,?,?,?,?)',
-    code, name, type, parent_code || null, isPostable, account_type, cleanTotaling,
+    'INSERT INTO gl_account (code, name, type, parent_code, is_postable, account_type, totaling, prudential_class) VALUES (?,?,?,?,?,?,?,?)',
+    code, name, type, parent_code || null, isPostable, account_type, cleanTotaling, prudential_class || null,
   );
   await audit(user, 'GL_ACCOUNT_CREATE', 'gl_account', info.lastInsertRowid, { code, name, type });
   await logTableChange('gl_account', code, 'Insertion', [
@@ -502,13 +503,14 @@ export interface UpdateGlAccountInput {
   account_type?: GlAccountStructureType;
   totaling?: string | null;
   status?: 'ACTIVE' | 'INACTIVE';
+  prudential_class?: PrudentialClass | null;
 }
 
 /** Code is the natural key referenced throughout the ledger and by other admin
  *  screens (products' GL mappings) — it's set at creation and never renamed here. */
 export async function updateGlAccount(
   code: string,
-  { name, type, parent_code = null, account_type = 'POSTING', totaling = null, status = 'ACTIVE' }: UpdateGlAccountInput,
+  { name, type, parent_code = null, account_type = 'POSTING', totaling = null, status = 'ACTIVE', prudential_class = null }: UpdateGlAccountInput,
   user: Actor,
 ): Promise<GlAccount> {
   const before = await one<GlAccount>('SELECT * FROM gl_account WHERE code = ?', code);
@@ -525,13 +527,13 @@ export async function updateGlAccount(
 
   const patch = {
     name, type, parent_code: parent_code || null, is_postable: isPostable,
-    account_type, totaling: cleanTotaling, status,
+    account_type, totaling: cleanTotaling, status, prudential_class: prudential_class || null,
   };
   await run(
-    `UPDATE gl_account SET name=?, type=?, parent_code=?, is_postable=?, account_type=?, totaling=?, status=?
+    `UPDATE gl_account SET name=?, type=?, parent_code=?, is_postable=?, account_type=?, totaling=?, status=?, prudential_class=?
      WHERE code=?`,
     patch.name, patch.type, patch.parent_code, patch.is_postable, patch.account_type, patch.totaling,
-    patch.status, code,
+    patch.status, patch.prudential_class, code,
   );
   const changes = diffFields(before as unknown as Record<string, unknown>, patch);
   await logTableChange('gl_account', code, 'Modification', changes, user);
@@ -570,7 +572,7 @@ export const listPeriods = (
   const orderBy = buildOrderClause(PERIOD_SORT_COLUMNS, sort, 'code DESC');
   return all<AccountingPeriod>(
     `SELECT * FROM accounting_period
-     WHERE code LIKE @like
+     WHERE code ILIKE @like
        ${clause}
      ${orderBy}`,
     { like: `%${String(search).trim()}%`, ...params },
@@ -814,8 +816,8 @@ async function listSubledgerEntries(
      LEFT JOIN loan l ON l.id = t.loan_id
      LEFT JOIN journal j ON j.id = t.journal_id
      WHERE t.module = @module
-       AND (t.txn_ref LIKE @like OR t.description LIKE @like OR m.first_name LIKE @like
-            OR m.last_name LIKE @like OR m.member_no LIKE @like)
+       AND (t.txn_ref ILIKE @like OR t.description ILIKE @like OR m.first_name ILIKE @like
+            OR m.last_name ILIKE @like OR m.member_no ILIKE @like)
        AND (@from::text IS NULL OR t.value_date >= @from::text)
        AND (@to::text IS NULL OR t.value_date <= @to::text)
        ${clause}

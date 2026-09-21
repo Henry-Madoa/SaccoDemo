@@ -16,6 +16,16 @@ import { AppError } from './errors.ts';
 import { runEntranceFeeRecovery } from './entranceFeeRecovery.ts';
 import { runMemberStatusUpdate } from './memberStatusUpdate.ts';
 import { runStandingOrders } from './standingOrders.ts';
+import { purgeStaleSessions } from './auth.ts';
+import { runArrearsAging } from './loanService.ts';
+import { runPenaltyAccrual } from './loanPenalties.ts';
+import { runProvisioning } from './loanProvisioning.ts';
+import { dispatchOutbox } from './outbox.ts';
+import { chasePendingStk } from './mpesa/index.ts';
+// The transports register themselves with the outbox when these load — the dispatcher needs them.
+import './mailer.ts';
+import './sms.ts';
+import { hostname } from 'node:os';
 import type { Actor, JobQueueEntry, JobQueueRunStatus, JobQueueStatus, JobQueueType } from './types.ts';
 
 /** One named runner per JobQueueType — the dispatch table both the manual "Run now" button and
@@ -51,7 +61,54 @@ const JOB_HANDLERS: Record<JobQueueType, (user: Actor) => Promise<string>> = {
     return `${summary.posted} order(s) posted, ${summary.terminated} auto-terminated, `
       + `total ${(summary.totalPosted / 100).toFixed(2)} moved`;
   },
+  // Nightly arrears ageing and SASRA classification of every disbursed loan — the Loans page's
+  // "Run arrears ageing" button, unattended (lib/loanService.ts runArrearsAging).
+  LOAN_ARREARS_AGING: async () => {
+    const r = await runArrearsAging();
+    return `${r.loansProcessed} loan(s) aged as at ${r.asOf}`;
+  },
+  // Expired and idle sign-in sessions (lib/auth.ts purgeStaleSessions).
+  SESSION_PURGE: async () => `${await purgeStaleSessions()} stale session(s) removed`,
+  // Each product's monthly penalty rate on every overdue instalment, once per month (lib/loanPenalties.ts).
+  LOAN_PENALTY_ACCRUAL: async (user) => {
+    const r = await runPenaltyAccrual(user);
+    return `${r.period}: ${r.instalments} instalment(s) on ${r.loans} loan(s) charged ${(r.totalCharged / 100).toFixed(2)}`;
+  },
+  // The month's loan-loss allowance movement (lib/loanProvisioning.ts).
+  LOAN_PROVISIONING: async (user) => {
+    const r = await runProvisioning(user);
+    if (r.skipped) return r.skipped;
+    return `${r.period}: allowance ${(r.previous / 100).toFixed(2)} → ${(r.required / 100).toFixed(2)} (${r.movement >= 0 ? '+' : ''}${(r.movement / 100).toFixed(2)})${r.journalNo ? ` ${r.journalNo}` : ''}`;
+  },
+  // Queued e-mails and SMS (lib/outbox.ts) — retries with back-off, parks what cannot be sent.
+  OUTBOX_DISPATCH: async () => {
+    const r = await dispatchOutbox();
+    return `${r.sent} sent, ${r.retried} to retry, ${r.failed} failed`;
+  },
+  // STK pushes whose callback never came (lib/mpesa chasePendingStk).
+  MPESA_STK_QUERY: async () => {
+    const r = await chasePendingStk();
+    return `${r.checked} pending request(s) checked, ${r.settled} settled`;
+  },
 };
+
+/** Human-readable names for the job types, for the Admin Centre picker. */
+export const JOB_TYPE_LABELS: Record<JobQueueType, string> = {
+  ENTRANCE_FEE_RECOVERY: 'Entrance Fee Recovery',
+  MEMBER_STATUS_UPDATE: 'Member Status Update',
+  STANDING_ORDER_RUN: 'Standing Order Run',
+  LOAN_ARREARS_AGING: 'Loan Arrears Ageing',
+  SESSION_PURGE: 'Session Purge',
+  LOAN_PENALTY_ACCRUAL: 'Loan Penalty Accrual',
+  LOAN_PROVISIONING: 'Loan Provisioning',
+  OUTBOX_DISPATCH: 'Message Outbox Dispatch',
+  MPESA_STK_QUERY: 'M-Pesa Payment Request Status',
+};
+
+/** This instance's name on a lease — the host plus the process, so two replicas on one box differ. */
+const INSTANCE = `${hostname()}#${process.pid}`;
+/** A run may hold its lease this long before another instance may assume it died mid-run. */
+const LEASE_MINUTES = 30;
 
 export const listJobQueueEntries = (): Promise<JobQueueEntry[]> =>
   all<JobQueueEntry>('SELECT * FROM job_queue_entry ORDER BY code');
@@ -151,15 +208,32 @@ export async function deleteJobQueueEntry(id: number, user: Actor): Promise<void
  *  every restart, which is fine since nothing is "in flight" across a restart anyway. */
 const running = new Set<number>();
 
+/**
+ * Take the entry's lease in the database — one atomic UPDATE that only succeeds while nobody
+ * else holds a live lease — so two application instances polling the same table (or the poller
+ * and a "Run now" click on another instance) cannot both run it. A lease left behind by an
+ * instance that died mid-run lapses after LEASE_MINUTES.
+ */
+async function acquireLease(entryId: number): Promise<boolean> {
+  const now = new Date().toISOString();
+  const res = await run(
+    `UPDATE job_queue_entry SET locked_by = ?, locked_until = ?
+     WHERE id = ? AND (locked_until IS NULL OR locked_until < ?)`,
+    INSTANCE, minutesFromNow(LEASE_MINUTES), entryId, now,
+  );
+  return res.changes === 1;
+}
+
 async function execute(entry: JobQueueEntry, user: Actor): Promise<void> {
   if (running.has(entry.id)) return;
+  if (!(await acquireLease(entry.id))) return;
   running.add(entry.id);
   const startedAt = new Date().toISOString();
   try {
     const message = await JOB_HANDLERS[entry.job_type](user);
     await run(
       `UPDATE job_queue_entry
-       SET last_run_at = ?, last_run_status = 'SUCCESS', last_run_message = ?, next_run_at = ?
+       SET last_run_at = ?, last_run_status = 'SUCCESS', last_run_message = ?, next_run_at = ?, locked_by = NULL, locked_until = NULL
        WHERE id = ?`,
       startedAt, message, minutesFromNow(entry.run_every_minutes), entry.id,
     );
@@ -167,7 +241,7 @@ async function execute(entry: JobQueueEntry, user: Actor): Promise<void> {
     const message = (e as Error).message || 'Run failed';
     await run(
       `UPDATE job_queue_entry
-       SET last_run_at = ?, last_run_status = 'ERROR', last_run_message = ?, next_run_at = ?
+       SET last_run_at = ?, last_run_status = 'ERROR', last_run_message = ?, next_run_at = ?, locked_by = NULL, locked_until = NULL
        WHERE id = ?`,
       startedAt, message, minutesFromNow(entry.run_every_minutes), entry.id,
     );
@@ -183,7 +257,9 @@ async function execute(entry: JobQueueEntry, user: Actor): Promise<void> {
 export async function runJobQueueEntryNow(id: number, user: Actor): Promise<void> {
   const entry = await getJobQueueEntry(id);
   if (!entry) throw new AppError('Job Queue Entry not found', 'NOT_FOUND');
-  if (running.has(id)) throw new AppError('This entry is already running', 'VALIDATION');
+  if (running.has(id) || (entry.locked_until && entry.locked_until > new Date().toISOString())) {
+    throw new AppError(`This entry is already running${entry.locked_by ? ` on ${entry.locked_by}` : ''}`, 'VALIDATION');
+  }
   await execute(entry, user);
 }
 

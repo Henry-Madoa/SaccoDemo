@@ -6,6 +6,7 @@
 import { authenticateRequest, logCall, statusOfError } from '@/lib/webServices';
 import { companyRegistry, withCompany } from '@/lib/db';
 import { handleOData, odataError } from '@/lib/webServices/odata';
+import { rateLimit, clientIp, tooManyRequests, LIMITS } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,6 +18,14 @@ async function serve(request: Request, ctx: Ctx): Promise<Response> {
   const url = new URL(request.url);
   const baseUrl = `${url.origin}/ODataV4`;
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0].trim() ?? null;
+  // Per-address throttle before any work: a tighter one until the caller has authenticated.
+  {
+    const addr = clientIp(request.headers);
+    const all = rateLimit(`ws:${addr}`, LIMITS.webServicePerIp.limit, LIMITS.webServicePerIp.windowMs);
+    if (!all.ok) return tooManyRequests(all, { error: { code: 'TooManyRequests', message: 'Too many requests — slow down and retry after the Retry-After interval' } });
+    const unauth = rateLimit(`ws-unauth:${addr}`, LIMITS.webServiceUnauthPerIp.limit, LIMITS.webServiceUnauthPerIp.windowMs);
+    if (!request.headers.get('authorization') && !request.headers.get('cookie') && !unauth.ok) return tooManyRequests(unauth, { error: { code: 'TooManyRequests', message: 'Too many requests — slow down and retry after the Retry-After interval' } });
+  }
   let username: string | null = null;
   let result;
   try {
@@ -33,6 +42,11 @@ async function serve(request: Request, ctx: Ctx): Promise<Response> {
         const user = await authenticateRequest(request);
         if (!user) return odataError(401, 'Unauthorized', 'Authentication required: HTTP Basic with your username and Web Service Access Key');
         username = user.username;
+        // A key with its own throttle is held to it on top of the per-address limits.
+        if (user.webServiceKey?.ratePerMinute) {
+          const own = rateLimit(`ws-key:${user.webServiceKey.id}`, user.webServiceKey.ratePerMinute, 60_000);
+          if (!own.ok) return { status: 429, body: { error: { code: 'TooManyRequests', message: `This access key is limited to ${user.webServiceKey.ratePerMinute} requests a minute` } }, headers: { 'Retry-After': String(own.retryAfterSeconds) } };
+        }
         return handleOData(request, segs, user, m ? `${baseUrl}/${path[0]}` : baseUrl);
       });
     }

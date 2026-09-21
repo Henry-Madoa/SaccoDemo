@@ -1157,7 +1157,7 @@ export async function getP9Annual(employeeId: number, year: string): Promise<{ e
   const rows = await all<PayrollP9Line & { period_name: string; start_date: string }>(
     `SELECT p9.*, pp.period_name, pp.start_date
      FROM payroll_p9_line p9 JOIN payroll_period pp ON pp.id = p9.payroll_period_id
-     WHERE p9.employee_id = ? AND (pp.period_name LIKE ? OR pp.start_date LIKE ?)
+     WHERE p9.employee_id = ? AND (pp.period_name ILIKE ? OR pp.start_date ILIKE ?)
      ORDER BY pp.start_date`,
     employeeId, `${year}-%`, `${year}-%`,
   );

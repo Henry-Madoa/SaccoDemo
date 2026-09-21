@@ -7,6 +7,8 @@ import * as admin from '@/lib/admin';
 import * as profiles from '@/lib/profiles';
 import * as userPerms from '@/lib/userPermissions';
 import { updateOrg, updateTheme } from '@/lib/org';
+import { unlockUser } from '@/lib/auth';
+import { disableTwoFactor } from '@/lib/totp';
 import { toCents } from '@/lib/format';
 import type { LoanProductChargeDraft } from '@/lib/loanProductCharges';
 import type {
@@ -16,6 +18,26 @@ import type {
 import type { DesiredPermissionRow } from '@/lib/userPermissions';
 
 /* --------------------------------------------------------------- company */
+/** Lift a sign-in lockout by hand (Admin Centre → Users). */
+/** Clears a user's two-factor enrolment (a lost phone) — they sign in with the password alone, and re-enrol if their permission set requires it. */
+export async function resetTwoFactorRequest(userId: number): Promise<ActionResult<{ reset: true }>> {
+  return actionResult(async () => {
+    const user = await requireAction('ADMIN_USER_MANAGE');
+    await disableTwoFactor(userId, user);
+    revalidatePath('/admin');
+    return { reset: true };
+  });
+}
+
+export async function unlockUserRequest(userId: number): Promise<ActionResult<{ unlocked: true }>> {
+  return actionResult(async () => {
+    const user = await requireAction('ADMIN_USER_MANAGE');
+    await unlockUser(userId, user);
+    revalidatePath('/admin');
+    return { unlocked: true };
+  });
+}
+
 export async function saveOrganisation(values: FormValues): Promise<ActionResult<Organisation>> {
   return actionResult(async () => {
     const user = await requireAction('ADMIN_ORG_MANAGE');
@@ -37,6 +59,16 @@ export async function saveOrganisation(values: FormValues): Promise<ActionResult
       max_outstanding_imprests: Number(values.max_outstanding_imprests ?? 1) || 0,
       imprest_control_account_id: values.imprest_control_account_id ? Number(values.imprest_control_account_id) : null,
       imprest_surrender_period: String(values.imprest_surrender_period || '14D').trim() || '14D',
+      loan_repayment_charge_id: values.loan_repayment_charge_id ? Number(values.loan_repayment_charge_id) : null,
+      defaulter_loan_product_id: values.defaulter_loan_product_id ? Number(values.defaulter_loan_product_id) : null,
+      credit_department_email: String(values.credit_department_email || '').trim() || null,
+      loan_impairment_expense_account_id: values.loan_impairment_expense_account_id ? Number(values.loan_impairment_expense_account_id) : null,
+      loan_loss_allowance_account_id: values.loan_loss_allowance_account_id ? Number(values.loan_loss_allowance_account_id) : null,
+      loan_write_off_account_id: values.loan_write_off_account_id ? Number(values.loan_write_off_account_id) : null,
+      bad_debt_recovery_account_id: values.bad_debt_recovery_account_id ? Number(values.bad_debt_recovery_account_id) : null,
+      till_shortage_account_id: values.till_shortage_account_id ? Number(values.till_shortage_account_id) : null,
+      till_overage_account_id: values.till_overage_account_id ? Number(values.till_overage_account_id) : null,
+      mpesa_bank_account_id: values.mpesa_bank_account_id ? Number(values.mpesa_bank_account_id) : null,
     }, user);
     // The society's name, logo and currency appear in the shell on every page.
     revalidatePath('/', 'layout');
@@ -127,6 +159,7 @@ export async function saveRole(
       name: String(values.name || ''),
       description: String(values.description || '') || null,
       lines,
+      requireTwoFactor: !!Number(values.require_two_factor ?? 0),
     };
     const result = id ? await admin.updateRole(id, body, user) : await admin.createRole(body, user);
     revalidatePath('/admin/roles');

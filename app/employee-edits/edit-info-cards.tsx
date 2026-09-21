@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DefinitionList } from '@/components/ui/primitives';
-import { formatDate } from '@/lib/format';
+import { formatDate, codedName } from '@/lib/format';
 import { CollapsibleCard } from '@/components/ui/collapsible-card';
 import { Field, readForm } from '@/components/ui/field';
 import { SearchableSelect } from '@/components/ui/searchable-select';
@@ -128,10 +128,10 @@ export function EditBioDataCard({ request: r, lookups, canEdit, startEditing = f
             <Field name="physical_address" label="Physical address" defaultValue={r.physical_address ?? ''} />
             <div className="grid g2">
               <SearchableSelect id="f_county_id" name="county_id" label="County"
-                items={lookups.counties} getValue={(c) => String(c.id)} getLabel={(c) => c.name}
+                items={lookups.counties} getValue={(c) => String(c.id)} getLabel={codedName}
                 value={countyId} onChange={(v) => { setCountyId(v); setSubCountyId(''); }} placeholder="Search county…" />
               <SearchableSelect id="f_sub_county_id" name="sub_county_id" label="Sub-county"
-                items={subCounties} getValue={(s) => String(s.id)} getLabel={(s) => s.name}
+                items={subCounties} getValue={(s) => String(s.id)} getLabel={codedName}
                 value={subCountyId} onChange={setSubCountyId} disabled={!countyId}
                 placeholder={countyId ? 'Search sub-county…' : 'Pick a county first'} />
             </div>

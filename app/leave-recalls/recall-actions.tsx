@@ -38,7 +38,7 @@ export function NewRecallButton({ employees }: { employees: EmployeeLite[] }) {
           onSubmit={requestLeaveRecall}
           submitLabel="Save"
           successTitle="Recall created"
-          successDetail={(d) => `${d.no} saved — send it for approval when ready`}
+          successDetail={(d) => `${d.no} saved — send it for approval when ready`} redirectTo={(d) => `/leave-recalls/view/${d.no}`}
         >
           <SearchableSelect id="f_employeeId" name="employeeId" label="Employee" required
             items={employees} getValue={(e) => String(e.id)} getLabel={(e) => `${e.employee_no} — ${e.first_name} ${e.last_name}`}

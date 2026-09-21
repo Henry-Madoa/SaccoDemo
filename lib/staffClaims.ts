@@ -49,7 +49,7 @@ const SELECT_CLAIM = `
 export const listStaffClaims = (view: StaffClaimListView = 'all', search = ''): Promise<StaffClaimView[]> =>
   all<StaffClaimView>(
     `${SELECT_CLAIM} WHERE ${VIEW_CLAUSE[view]}
-       AND (c.no LIKE @like OR e.employee_no LIKE @like OR e.first_name LIKE @like OR e.last_name LIKE @like OR c.description LIKE @like)
+       AND (c.no ILIKE @like OR e.employee_no ILIKE @like OR e.first_name ILIKE @like OR e.last_name ILIKE @like OR c.description ILIKE @like)
      ORDER BY c.no DESC LIMIT 500`,
     { like: `%${String(search).trim()}%` },
   );

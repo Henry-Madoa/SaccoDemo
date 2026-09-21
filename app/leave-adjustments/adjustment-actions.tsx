@@ -25,7 +25,7 @@ export function NewAdjustmentButton({ leaveTypes }: { leaveTypes: HrLeaveType[] 
           onSubmit={requestLeaveAdjustment}
           submitLabel="Save"
           successTitle="Adjustment created"
-          successDetail={(d) => `${d.no} saved — assign employees, then send for approval`}
+          successDetail={(d) => `${d.no} saved — assign employees, then send for approval`} redirectTo={(d) => `/leave-adjustments/view/${d.no}`}
         >
           <Field name="leaveTypeId" label="Leave type" type="select" required
             options={leaveTypes.map((t) => ({ value: t.id, label: t.name }))} />

@@ -17,6 +17,7 @@ import {
 } from './db.ts';
 import { AppError } from './errors.ts';
 import { postJournal } from './accounting.ts';
+import { lockAccount, lockAccounts, applyBalance } from './savings.ts';
 import { getJournal, type JournalDetail } from './gl.ts';
 import { getTransactionCharge, calculateTransactionCharges, postTransactionCharges } from './charges.ts';
 import { getChequeType } from './chequeTypes.ts';
@@ -144,8 +145,8 @@ export async function listChequeDeposits(
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'd.no DESC');
   const rows = await all<ChequeDepositRow>(
     `${SELECT_ROW}
-     WHERE (d.no LIKE @like OR d.cheque_no LIKE @like OR m.member_no LIKE @like
-        OR m.first_name LIKE @like OR m.last_name LIKE @like OR sa.account_no LIKE @like OR d.drawer_bank LIKE @like)
+     WHERE (d.no ILIKE @like OR d.cheque_no ILIKE @like OR m.member_no ILIKE @like
+        OR m.first_name ILIKE @like OR m.last_name ILIKE @like OR sa.account_no ILIKE @like OR d.drawer_bank ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,
@@ -561,12 +562,9 @@ async function processInstructions(req: ChequeDeposit, user: Actor, vd: IsoDate)
   for (const line of lines) {
     const amt = Number(line.amount);
     if (line.target_type === 'ACCOUNT') {
-      const dst = await one<{ balance: Cents; gl_control_id: number; account_no: string }>(
-        `SELECT sa.balance, sp.gl_control_id, sa.account_no
-         FROM savings_account sa JOIN savings_product sp ON sp.id = sa.product_id WHERE sa.id = ?`,
-        line.savings_account_id,
-      );
-      const srcBal = await one<{ balance: Cents; account_no: string }>('SELECT balance, account_no FROM savings_account WHERE id = ?', req.savings_account_id);
+      const pair = await lockAccounts([req.savings_account_id, line.savings_account_id!]);
+      const dst = pair.get(line.savings_account_id!);
+      const srcBal = pair.get(req.savings_account_id);
       if (!dst || !srcBal) throw new AppError('Instruction target account not found', 'NOT_FOUND');
       const narration = `Cheque deposit ${req.no} instruction — ${srcBal.account_no} → ${dst.account_no}`;
       const j = await postJournal({
@@ -578,8 +576,7 @@ async function processInstructions(req: ChequeDeposit, user: Actor, vd: IsoDate)
           { account: dst.gl_control_id, debit: 0, credit: amt, narration },
         ],
       });
-      const newSrc = Number(srcBal.balance) - amt;
-      await run('UPDATE savings_account SET balance = ?, last_activity = ?, version = version + 1 WHERE id = ?', newSrc, vd, req.savings_account_id);
+      const newSrc = await applyBalance(srcBal, -amt, { activityDate: vd });
       await run(
         `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id,
            amount, running_balance, channel, description, journal_id, created_by)
@@ -587,8 +584,7 @@ async function processInstructions(req: ChequeDeposit, user: Actor, vd: IsoDate)
         await nextSequence('TXN'), vd, new Date().toISOString(), 'SAVINGS', 'WITHDRAWAL', req.member_id,
         req.savings_account_id, -amt, newSrc, 'CHEQUE', narration, j.id, user.username,
       );
-      const newDst = Number(dst.balance) + amt;
-      await run('UPDATE savings_account SET balance = ?, last_activity = ?, version = version + 1 WHERE id = ?', newDst, vd, line.savings_account_id);
+      const newDst = await applyBalance(dst, amt, { activityDate: vd, reactivateDormant: true });
       await run(
         `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id,
            amount, running_balance, channel, description, journal_id, created_by)
@@ -624,7 +620,8 @@ async function creditCleared(
 ): Promise<{ journalNo: string; balance: Cents; charged: Cents }> {
   const type = await getChequeType(req.cheque_type_id);
   if (!type) throw new AppError('Cheque type not found', 'NOT_FOUND');
-  const acct = await accountOwner(req.savings_account_id);
+  const acct = await lockAccount(req.savings_account_id);
+  if (!acct) throw new AppError('Savings account not found', 'NOT_FOUND');
   const amount = Number(req.amount);
   const vd = await resolvePostingDate(user);
   const narration = `Cheque deposit ${req.no}${req.cheque_no ? ` (${req.cheque_no})` : ''} cleared`;
@@ -639,8 +636,7 @@ async function creditCleared(
     ],
   });
 
-  let balance = acct.balance + amount;
-  await run('UPDATE savings_account SET balance = ?, last_activity = ?, version = version + 1 WHERE id = ?', balance, vd, req.savings_account_id);
+  let balance = await applyBalance(acct, amount, { activityDate: vd, reactivateDormant: true });
   await run(
     `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id,
        amount, running_balance, channel, description, journal_id, created_by)
@@ -659,8 +655,7 @@ async function creditCleared(
     });
     if (posted) {
       charged = posted.charges.reduce((sum, c) => sum + c.amount, 0);
-      balance -= charged;
-      await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', balance, vd, req.savings_account_id);
+      balance = await applyBalance(acct, -charged, { activityDate: vd });
       await run(
         `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id,
            amount, running_balance, channel, description, journal_id, created_by)
@@ -718,10 +713,9 @@ export async function expressClearChequeDeposit(no: string, user: Actor): Promis
 
     // Hold the (uncleared) amount so the member cannot spend it before the real maturity date.
     const amount = Number(req.amount);
-    const acct = await one<{ hold_amount: Cents }>('SELECT hold_amount FROM savings_account WHERE id = ?', req.savings_account_id);
     await run(
-      'UPDATE savings_account SET hold_amount = ?, version = version + 1 WHERE id = ?',
-      (acct?.hold_amount ?? 0) + amount, req.savings_account_id,
+      'UPDATE savings_account SET hold_amount = hold_amount + ?, version = version + 1 WHERE id = ?',
+      amount, req.savings_account_id,
     );
     await run('UPDATE cheque_deposit SET express_hold_amount = ? WHERE no = ?', amount, no);
     await audit(user, 'CHEQUE_DEPOSIT_EXPRESS_CLEAR', 'cheque_deposit', no, { journalNo: res.journalNo, held: amount });
@@ -741,10 +735,9 @@ export async function releaseChequeDepositHold(no: string, user: Actor): Promise
       throw new AppError(`The hold can only be released on/after the maturity date (${req.maturity_date})`, 'NOT_MATURED');
     }
     const held = Number(req.express_hold_amount);
-    const acct = await one<{ hold_amount: Cents }>('SELECT hold_amount FROM savings_account WHERE id = ?', req.savings_account_id);
     await run(
-      'UPDATE savings_account SET hold_amount = ?, version = version + 1 WHERE id = ?',
-      Math.max((acct?.hold_amount ?? 0) - held, 0), req.savings_account_id,
+      'UPDATE savings_account SET hold_amount = GREATEST(hold_amount - ?, 0), version = version + 1 WHERE id = ?',
+      held, req.savings_account_id,
     );
     await run('UPDATE cheque_deposit SET express_hold_amount = 0 WHERE no = ?', no);
     // The funds are now confirmed — run the member's instructions against them.
@@ -769,7 +762,8 @@ export async function bounceChequeDeposit(no: string, reason: string | null, use
     }
     await assertMemberNotDormant(req.member_id, 'a cheque deposit');
 
-    const acct = await accountOwner(req.savings_account_id);
+    const acct = await lockAccount(req.savings_account_id);
+    if (!acct) throw new AppError('Savings account not found', 'NOT_FOUND');
     const amount = Number(req.amount);
     const vd = await resolvePostingDate(user);
     let balance = acct.balance;
@@ -787,9 +781,8 @@ export async function bounceChequeDeposit(no: string, reason: string | null, use
           { account: req.clearing_gl_account_id, debit: 0, credit: amount, narration },
         ],
       });
-      balance -= amount;
-      await run('UPDATE savings_account SET balance = ?, hold_amount = ?, last_activity = ?, version = version + 1 WHERE id = ?',
-        balance, Math.max(acct.hold_amount - expressHeld, 0), vd, req.savings_account_id);
+      balance = await applyBalance(acct, -amount, { activityDate: vd });
+      await run('UPDATE savings_account SET hold_amount = GREATEST(hold_amount - ?, 0) WHERE id = ?', expressHeld, req.savings_account_id);
       await run(
         `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id,
            amount, running_balance, channel, description, journal_id, created_by)
@@ -810,9 +803,7 @@ export async function bounceChequeDeposit(no: string, reason: string | null, use
       });
       if (posted) {
         charged = posted.charges.reduce((sum, c) => sum + c.amount, 0);
-        const now = await one<{ balance: Cents }>('SELECT balance FROM savings_account WHERE id = ?', req.savings_account_id);
-        const nb = (now?.balance ?? balance) - charged;
-        await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', nb, vd, req.savings_account_id);
+        const nb = await applyBalance(acct, -charged, { activityDate: vd });
         await run(
           `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id,
              amount, running_balance, channel, description, journal_id, created_by)

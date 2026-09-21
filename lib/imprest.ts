@@ -194,7 +194,7 @@ export const listImprestRequests = ({ view = 'all', search = '', filters = [], s
   return all<ImprestRequestView>(
     `${SELECT_IMPREST}
      WHERE ${VIEW_CLAUSE[view]}
-       AND (r.no LIKE @like OR e.employee_no LIKE @like OR e.first_name LIKE @like OR e.last_name LIKE @like OR r.purpose LIKE @like)
+       AND (r.no ILIKE @like OR e.employee_no ILIKE @like OR e.first_name ILIKE @like OR e.last_name ILIKE @like OR r.purpose ILIKE @like)
        ${employeeId ? 'AND r.employee_id = @employeeId' : ''}
        ${clause}
      ${orderBy} LIMIT 500`,
@@ -795,7 +795,7 @@ const SELECT_PC = `
 export const listPettyCash = (view: PettyCashListView = 'all', search = '', employeeId: number | null = null): Promise<PettyCashView[]> =>
   all<PettyCashView>(
     `${SELECT_PC} WHERE ${PC_VIEW[view]}
-       AND (p.no LIKE @like OR e.employee_no LIKE @like OR e.first_name LIKE @like OR e.last_name LIKE @like OR p.payment_narration LIKE @like OR COALESCE(p.payment_to, '') LIKE @like)
+       AND (p.no ILIKE @like OR e.employee_no ILIKE @like OR e.first_name ILIKE @like OR e.last_name ILIKE @like OR p.payment_narration ILIKE @like OR COALESCE(p.payment_to, '') ILIKE @like)
        ${employeeId ? 'AND p.employee_id = @employeeId' : ''}
      ORDER BY p.no DESC LIMIT 500`,
     { like: `%${String(search).trim()}%`, ...(employeeId ? { employeeId } : {}) },

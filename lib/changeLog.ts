@@ -173,7 +173,7 @@ export const listChangeLogEntries = (
   const orderBy = buildOrderClause(CHANGE_LOG_SORT_COLUMNS, sort, 'id DESC');
   return all<ChangeLogEntry>(
     `SELECT * FROM change_log_entry
-     WHERE (record_id LIKE @like OR field_name LIKE @like OR username LIKE @like OR table_caption LIKE @like)
+     WHERE (record_id ILIKE @like OR field_name ILIKE @like OR username ILIKE @like OR table_caption ILIKE @like)
        ${clause}
      ${orderBy} LIMIT 500`,
     { like: `%${String(search).trim()}%`, ...params },

@@ -15,8 +15,14 @@ export interface FormModalProps<T> {
   onSubmit: (values: FormValues) => Promise<ActionResult<T>>;
   submitLabel?: string;
   submitClass?: string;
-  successTitle?: string;
+  successTitle?: string | ((data: T) => string);
   successDetail?: string | ((data: T) => string);
+  /**
+   * Where to go once the action succeeds — a document's own card straight after "New", so the
+   * person lands on what they just created rather than back on the list. A string, or a
+   * function of the action's result (for the number/id it minted).
+   */
+  redirectTo?: string | ((data: T) => string);
   /** 'popup' for a workflow decision or document posting (deposit, withdrawal, reversal,
    *  journal, disbursement, repayment, approve/reject) — the appealing centered card via
    *  useResultDialog(). Defaults to 'toast', the small corner notification, for everything
@@ -41,7 +47,7 @@ export interface FormModalProps<T> {
  */
 export function FormModal<T>({
   title, wide, onClose, onSubmit, submitLabel = 'Save', submitClass = 'btn',
-  successTitle, successDetail, resultStyle = 'toast', extraFooter, inline = false, children,
+  successTitle, successDetail, redirectTo, resultStyle = 'toast', extraFooter, inline = false, children,
 }: FormModalProps<T>) {
   const formRef = useRef<HTMLFormElement>(null);
   const router = useRouter();
@@ -64,10 +70,12 @@ export function FormModal<T>({
         return;
       }
       if (successTitle) {
-        notify(successTitle, typeof successDetail === 'function' ? successDetail(res.data) : successDetail, 'ok');
+        notify(typeof successTitle === 'function' ? successTitle(res.data) : successTitle, typeof successDetail === 'function' ? successDetail(res.data) : successDetail, 'ok');
       }
       onClose();
-      router.refresh();
+      const target = typeof redirectTo === 'function' ? redirectTo(res.data) : redirectTo;
+      if (target) router.push(target);
+      else router.refresh();
     } finally {
       setBusy(false);
     }

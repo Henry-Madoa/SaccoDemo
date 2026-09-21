@@ -297,7 +297,7 @@ export async function listLeaveApplications(
   const orderBy = buildOrderClause(APP_SORT_COLUMNS, sort, 'a.no DESC');
   const rows = await all<HrLeaveApplicationView>(
     `${SELECT_APPLICATION}
-     WHERE (a.no LIKE @like OR emp.employee_no LIKE @like OR emp.first_name LIKE @like OR emp.last_name LIKE @like)
+     WHERE (a.no ILIKE @like OR emp.employee_no ILIKE @like OR emp.first_name ILIKE @like OR emp.last_name ILIKE @like)
        ${view ? `AND ${APP_VIEW_CLAUSE[view]}` : ''}
        ${employeeId ? 'AND a.employee_id = @employeeId' : ''}
        ${clause}

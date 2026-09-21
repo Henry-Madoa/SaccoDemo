@@ -36,7 +36,7 @@ export const listReminders = (
 ): Promise<ReminderHeaderView[]> => all<ReminderHeaderView>(
   `${SELECT_ROW}
    WHERE rh.document_type = @docType
-     AND (rh.no LIKE @like OR c.no LIKE @like OR c.name LIKE @like)
+     AND (rh.no ILIKE @like OR c.no ILIKE @like OR c.name ILIKE @like)
      ${view === 'open' ? "AND rh.status = 'Open'" : view === 'issued' ? "AND rh.status = 'Issued'" : ''}
    ORDER BY rh.no DESC`,
   { docType: documentType, like: `%${String(search).trim()}%` },

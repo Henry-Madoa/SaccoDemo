@@ -40,7 +40,7 @@ export function NewVendorButton({ postingGroups, paymentTerms, paymentMethods, c
           onSubmit={requestVendor}
           submitLabel="Create"
           successTitle="Vendor created"
-          successDetail={(d) => `${d.no} registered — open its card to fill in the rest`}
+          successDetail={(d) => `${d.no} registered — open its card to fill in the rest`} redirectTo={(d) => `/payables/vendors/${d.no}`}
         >
           <div className="grid g2">
             <Field name="name" label="Name" required />

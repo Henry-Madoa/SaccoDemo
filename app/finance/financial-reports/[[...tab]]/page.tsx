@@ -5,6 +5,7 @@ import {
   listFinancialReports, listAccScheduleNames, listAccScheduleLines,
   listColumnLayoutNames, listColumnLayoutLines,
 } from '@/lib/financialReports';
+import { listBudgets } from '@/lib/glBudgets';
 import { listGlAccounts } from '@/lib/gl';
 import { Page } from '@/components/layout/page';
 import {
@@ -187,6 +188,7 @@ async function RowDefinitionsTab({ canManage }: { canManage: boolean }) {
 async function ColumnLayoutsTab({ canManage }: { canManage: boolean }) {
   const layouts = await listColumnLayoutNames();
   const linesByLayout = await Promise.all(layouts.map((l) => listColumnLayoutLines(l.name)));
+  const budgets = (await listBudgets()).map((b) => b.name);
 
   return (
     <>
@@ -211,7 +213,7 @@ async function ColumnLayoutsTab({ canManage }: { canManage: boolean }) {
                 <>
                   <ColumnLayoutNameButton row={layout} className="btn sm ghost">Edit</ColumnLayoutNameButton>
                   <DuplicateColumnLayoutButton name={layout.name} />
-                  <ColumnLayoutLineButton layoutName={layout.name} columnNos={colNos} className="btn sm">Add column</ColumnLayoutLineButton>
+                  <ColumnLayoutLineButton layoutName={layout.name} columnNos={colNos} budgets={budgets} className="btn sm">Add column</ColumnLayoutLineButton>
                   <DeleteColumnLayoutNameButton name={layout.name} />
                 </>
               ) : null}
@@ -236,7 +238,7 @@ async function ColumnLayoutsTab({ canManage }: { canManage: boolean }) {
                       <td className="num">
                         {canManage ? (
                           <span className="inline" style={{ gap: 4, justifyContent: 'flex-end' }}>
-                            <ColumnLayoutLineButton layoutName={layout.name} line={c} columnNos={colNos} className="btn sm ghost">Edit</ColumnLayoutLineButton>
+                            <ColumnLayoutLineButton layoutName={layout.name} line={c} columnNos={colNos} budgets={budgets} className="btn sm ghost">Edit</ColumnLayoutLineButton>
                             <DeleteColumnLayoutLineButton id={c.id} />
                           </span>
                         ) : null}

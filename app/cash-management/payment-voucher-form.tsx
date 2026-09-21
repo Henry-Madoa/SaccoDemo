@@ -299,7 +299,7 @@ export function NewPvButton(p: PvFormProps) {
       <button type="button" className="btn" onClick={() => { setLines([emptyLine()]); setOpen(true); }}>New payment voucher</button>
       {open ? (
         <FormModal title="New payment voucher" wide onClose={() => setOpen(false)} onSubmit={(v) => createPvRequest(v, lines)}
-          submitLabel="Create" successTitle="Payment voucher created" successDetail={(d) => `${d.no} created — submit it for approval`}>
+          submitLabel="Create" successTitle="Payment voucher created" successDetail={(d) => `${d.no} created — submit it for approval`} redirectTo={(d) => `/cash-management/payment-vouchers/${d.no}`}>
           <PvFields p={p} lines={lines} setLines={setLines} />
         </FormModal>
       ) : null}

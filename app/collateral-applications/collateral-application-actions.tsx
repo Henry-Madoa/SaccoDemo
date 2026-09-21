@@ -17,7 +17,7 @@ import {
   eligibleCollateralTypesForCategory,
 } from '@/app/actions/collateralApplications';
 import { COLLATERAL_CATEGORIES } from '@/lib/constants';
-import { toUnits } from '@/lib/format';
+import { toUnits, codedName } from '@/lib/format';
 import type {
   CollateralApplicationWithDetails, CollateralType, Member,
 } from '@/lib/types';
@@ -196,7 +196,7 @@ function CollateralFields({ defaults, category, setCategory, counties }: {
           defaultValue={defaults?.serial_reg_no ?? ''}
           hint="Vehicle registration or title deed number — must be unique unless multi-linked" />
         <SearchableSelect name="countyId" label="County"
-          items={counties} getValue={(c) => String(c.id)} getLabel={(c) => c.name}
+          items={counties} getValue={(c) => String(c.id)} getLabel={codedName}
           value={countyId} onChange={setCountyId} placeholder="Search county…" emptyText="No matching counties" />
         <Field name="ownerName" label="Owner name" defaultValue={defaults?.owner_name ?? ''}
           hint="May differ from the member — see Joint Ownership" />
@@ -249,7 +249,7 @@ function NewRequestForm({ members, counties, presetMemberId, onClose }: NewReque
       onSubmit={createCollateralApplicationRequest}
       submitLabel="Save application"
       successTitle="Application captured"
-      successDetail={(d) => `${d.no} saved — send it for approval when you're ready`}
+      successDetail={(d) => `${d.no} saved — send it for approval when you're ready`} redirectTo={(d) => `/collateral-applications/view/${d.no}`}
     >
       <MemberSelect id="f_memberId" name="memberId" members={members} value={memberId}
         onChange={setMemberId} required />

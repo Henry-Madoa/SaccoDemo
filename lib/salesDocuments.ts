@@ -91,7 +91,7 @@ export const listSalesDocuments = (
   return all<SalesHeaderView>(
     `${SELECT_ROW}
      WHERE sh.document_type = @docType
-       AND (sh.no LIKE @like OR c.no LIKE @like OR c.name LIKE @like OR sh.your_reference LIKE @like)
+       AND (sh.no ILIKE @like OR c.no ILIKE @like OR c.name ILIKE @like OR sh.your_reference ILIKE @like)
        ${view && view !== 'all' ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,

@@ -190,7 +190,7 @@ function NewDocumentForm({ members, presetMemberId, onClose }: NewDocumentFormPr
       onSubmit={requestMemberCharging}
       submitLabel="Save document"
       successTitle="Document captured"
-      successDetail={(d) => `${d.no} saved — post it when you're ready`}
+      successDetail={(d) => `${d.no} saved — post it when you're ready`} redirectTo={(d) => `/member-chargings/view/${d.no}`}
     >
       <MemberSelect id="f_memberId" name="memberId" members={members} value={memberId}
         onChange={(id) => { setMemberId(id); setSourceAccountId(''); }} required />

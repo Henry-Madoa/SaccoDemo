@@ -13,6 +13,10 @@ import { listLoanProductCharges } from '@/lib/loanProductCharges';
 import { ensureSalaryAppraisalLines } from '@/lib/salaryAppraisal';
 import { hasLiveGuarantorChange } from '@/lib/loanGuarantorChanges';
 import { listLoanFdLiens } from '@/lib/loanFdSecurity';
+import { listLoanMoratoriumHistory, listArchivedSchedules, moratoriumTypeLabel } from '@/lib/loanMoratoriums';
+import { listLoanNoticeHistory, NOTICE_TYPES } from '@/lib/defaulterNotices';
+import { listLoanRecoveryHistory } from '@/lib/loanRecoveries';
+import { listLoanWriteOffHistory } from '@/lib/loanWriteOffs';
 import { formatDate, formatDateTime, humanise } from '@/lib/format';
 import { parseSort } from '@/lib/listSort';
 import { getDimensionCaptions } from '@/lib/org';
@@ -63,6 +67,13 @@ export default async function LoanDetailPage({ params, searchParams }: {
       getAdjacentLoanIds(l.id, tab ? LOAN_TAB_STATUS[tab] : undefined),
       getDimensionCaptions(), listLoanFdLiens(l.id),
     ]);
+  // Collections: reschedules, demand notices, recoveries and write-offs on this loan
+  // (lib/loanMoratoriums.ts, lib/defaulterNotices.ts, lib/loanRecoveries.ts, lib/loanWriteOffs.ts)
+  // — and the schedules a reschedule replaced.
+  const [reschedules, archivedSchedules, noticesServed, recoveries, writeOffs] = await Promise.all([
+    listLoanMoratoriumHistory(l.id), listArchivedSchedules(l.id), listLoanNoticeHistory(l.id), listLoanRecoveryHistory(l.id), listLoanWriteOffHistory(l.id),
+  ]);
+  const archivedVersions = [...new Set(archivedSchedules.map((a) => a.version))];
 
   // Offered only once the loan is DISBURSED (guarantors are otherwise still editable inline via
   // Edit above), it still has committed guarantors to review, and no other change document is
@@ -92,14 +103,15 @@ export default async function LoanDetailPage({ params, searchParams }: {
   const canDecideThis = routedTask ? await isEligibleApprover(routedTask, user.id) : canApprove;
 
   // Only the repayment modal needs the member's accounts, so fetch them lazily.
-  const repayAccounts = l.status === 'DISBURSED' && canRepay
+  const repayable = (l.status === 'DISBURSED' || (l.status === 'WRITTEN OFF' && l.written_off_amount > l.recovered_after_write_off)) && canRepay;
+  const repayAccounts = repayable
     ? ((await getMemberDetail(l.member_id))?.accounts ?? [])
       .filter((a) => a.status === 'ACTIVE' && a.allow_withdrawal)
     : [];
 
   // The Bank/Cashbook picker both Disburse and Repay need whenever the money doesn't move
   // through a member's own savings account — fetched lazily for the same reason as above.
-  const bankAccounts = (l.status === 'APPROVED' && canDisburse) || (l.status === 'DISBURSED' && canRepay)
+  const bankAccounts = (l.status === 'APPROVED' && canDisburse) || repayable
     ? await listActiveBankAccounts()
     : [];
 
@@ -361,7 +373,7 @@ export default async function LoanDetailPage({ params, searchParams }: {
           <DecideButtons loan={l} routedTaskId={routedTask?.id ?? null} />
         ) : null}
         {l.status === 'APPROVED' && canDisburse ? <DisburseButton loan={l} bankAccounts={bankAccounts} /> : null}
-        {l.status === 'DISBURSED' && canRepay ? (
+        {repayable ? (
           <RepayButton loan={l} accounts={repayAccounts} bankAccounts={bankAccounts} />
         ) : null}
         {canAppraise && canCreate ? <RunAppraisalButton loanId={l.id} /> : null}
@@ -376,9 +388,14 @@ export default async function LoanDetailPage({ params, searchParams }: {
       <div className="grid g4 stack-2">
         <Stat label="Principal" value={<Money cents={l.principal} decimals={0} />}
           foot={`${l.term_months} months at ${l.interest_rate}% ${l.interest_method.toLowerCase()}`} />
-        <Stat label="Outstanding" value={<Money cents={outstanding} decimals={0} />}
-          foot={<>principal <Money cents={l.principal_balance} decimals={0} /> · interest{' '}
-            <Money cents={l.interest_balance} decimals={0} /></>} />
+        {l.status === 'WRITTEN OFF' ? (
+          <Stat label="Written off" value={<span className="neg"><Money cents={l.written_off_amount} decimals={0} /></span>}
+            foot={<>{formatDate(l.written_off_date)} · recovered since <Money cents={l.recovered_after_write_off} decimals={0} /></>} />
+        ) : (
+          <Stat label="Outstanding" value={<Money cents={outstanding} decimals={0} />}
+            foot={<>principal <Money cents={l.principal_balance} decimals={0} /> · interest{' '}
+              <Money cents={l.interest_balance} decimals={0} /></>} />
+        )}
         <Stat label="Monthly instalment" value={<Money cents={l.installment} decimals={0} />}
           foot={`${paidPct.toFixed(0)}% of principal repaid`} />
         <Stat label="Arrears"
@@ -427,6 +444,85 @@ export default async function LoanDetailPage({ params, searchParams }: {
         canManage={canCreate}
         mediaEnabled={isConfigured()}
       />
+
+      {reschedules.length || noticesServed.length || recoveries.length || writeOffs.length ? (
+        <CollapsibleCard title="Collections" sub="Reschedules, demand notices, recoveries and write-offs on this loan">
+          <div className="grid g2">
+            <div>
+              <h4 style={{ margin: '0 0 6px' }}>Reschedules</h4>
+              {reschedules.length ? (
+                <TableWrap>
+                  <thead><tr><th>No.</th><th>Type</th><th className="num">New instalment</th><th>Posted</th></tr></thead>
+                  <tbody>
+                    {reschedules.map((m) => (
+                      <tr key={m.no}>
+                        <td className="mono"><Link href={`/loan-moratoriums/view/${m.no}`}>{m.no}</Link></td>
+                        <td>{moratoriumTypeLabel(m.type)}</td>
+                        <td className="num"><Money cents={m.new_monthly_installment} /></td>
+                        <td>{formatDate(m.posted_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </TableWrap>
+              ) : <div className="tiny muted-cell">None</div>}
+              {archivedVersions.length ? (
+                <div className="tiny muted-cell" style={{ marginTop: 6 }}>
+                  {archivedVersions.length} earlier schedule version{archivedVersions.length === 1 ? '' : 's'} archived
+                  ({archivedSchedules.length} instalments) — open a reschedule above to see what it replaced.
+                </div>
+              ) : null}
+            </div>
+            <div>
+              <h4 style={{ margin: '0 0 6px' }}>Demand notices &amp; recoveries</h4>
+              {noticesServed.length ? (
+                <TableWrap>
+                  <thead><tr><th>Run</th><th>Notice</th><th className="num">Arrears</th><th>Sent</th></tr></thead>
+                  <tbody>
+                    {noticesServed.map((n) => (
+                      <tr key={n.id}>
+                        <td className="mono"><Link href={`/defaulter-notices/view/${n.notice_no}`}>{n.notice_no}</Link><div className="tiny muted-cell">{formatDate(n.notice_date)}</div></td>
+                        <td>{NOTICE_TYPES.find((t) => t.value === n.notice_type)?.label}</td>
+                        <td className="num"><Money cents={n.total_arrears} /></td>
+                        <td>{n.notified ? formatDate(n.notified_at) : n.skip ? 'Skipped' : 'Not sent'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </TableWrap>
+              ) : <div className="tiny muted-cell">No demand notices issued</div>}
+              {recoveries.length ? (
+                <TableWrap>
+                  <thead><tr><th>Recovery</th><th className="num">Recoverable</th><th className="num">Recovered</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {recoveries.map((rc) => (
+                      <tr key={rc.no}>
+                        <td className="mono"><Link href={`/loan-recoveries/view/${rc.no}`}>{rc.no}</Link><div className="tiny muted-cell">{formatDate(rc.posting_date)}</div></td>
+                        <td className="num"><Money cents={rc.total_recoverable} /></td>
+                        <td className="num"><Money cents={rc.recovered_amount} /></td>
+                        <td><Pill status={rc.processed ? 'Posted' : rc.status} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </TableWrap>
+              ) : null}
+              {writeOffs.length ? (
+                <TableWrap>
+                  <thead><tr><th>Write-off</th><th className="num">Principal</th><th className="num">Total</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {writeOffs.map((wo) => (
+                      <tr key={wo.no}>
+                        <td className="mono"><Link href={`/loan-write-offs/view/${wo.no}`}>{wo.no}</Link><div className="tiny muted-cell">{formatDate(wo.posting_date)}</div></td>
+                        <td className="num"><Money cents={wo.principal} /></td>
+                        <td className="num"><Money cents={Number(wo.principal) + Number(wo.interest) + Number(wo.penalty)} /></td>
+                        <td><Pill status={wo.posted ? 'Posted' : wo.status} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </TableWrap>
+              ) : null}
+            </div>
+          </div>
+        </CollapsibleCard>
+      ) : null}
 
       {/* Repayment schedule and Loan account activity close out the page — the two widest,
           most detail-dense tables, so they read best with the full page width to themselves

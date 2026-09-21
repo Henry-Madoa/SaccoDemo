@@ -82,7 +82,7 @@ export const listRequisitions = (type: RequisitionType, view: RequisitionListVie
   all<RequisitionView>(
     `${SELECT_HEAD}
      WHERE r.requisition_type = @type AND ${VIEW_CLAUSE[view]}
-       AND (r.no LIKE @like OR r.title LIKE @like OR e.employee_no LIKE @like OR e.first_name LIKE @like OR e.last_name LIKE @like)
+       AND (r.no ILIKE @like OR r.title ILIKE @like OR e.employee_no ILIKE @like OR e.first_name ILIKE @like OR e.last_name ILIKE @like)
        ${employeeId ? 'AND r.employee_id = @employeeId' : ''}
      ORDER BY r.no DESC LIMIT 500`,
     { type, like: `%${String(search).trim()}%`, ...(employeeId ? { employeeId } : {}) },

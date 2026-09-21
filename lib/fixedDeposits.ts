@@ -78,7 +78,7 @@ export const listFixedDeposits = (
   { view, search = '' }: ListFixedDepositOptions = {},
 ): Promise<MemberFixedDepositWithDetails[]> => all<MemberFixedDepositWithDetails>(
   `${SELECT_FD}
-   WHERE (d.no LIKE @like OR m.member_no LIKE @like OR m.first_name LIKE @like OR m.last_name LIKE @like)
+   WHERE (d.no ILIKE @like OR m.member_no ILIKE @like OR m.first_name ILIKE @like OR m.last_name ILIKE @like)
      ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
    ORDER BY d.no DESC`,
   { like: `%${String(search).trim()}%` },
@@ -364,15 +364,12 @@ export async function matureFixedDeposit(no: string, user: Actor): Promise<void>
 
     const fdType = await one<MemberFixedDepositType>('SELECT * FROM member_fixed_deposit_type WHERE id = ?', req.fd_type_id);
     if (!fdType) throw new AppError('Fixed deposit type not found', 'NOT_FOUND');
-    const fdAccount = await one<{ id: number; balance: number; gl_control_id: number }>(
-      `SELECT sa.id, sa.balance, p.gl_control_id FROM savings_account sa JOIN savings_product p ON p.id = sa.product_id WHERE sa.id = ?`,
-      req.fd_account_id!,
-    );
+    // Both accounts locked (id order) for the whole maturity: the source is a live member account
+    // a teller may be drawing on at the same moment.
+    const locked = await savings.lockAccounts([req.fd_account_id!, req.source_account_id]);
+    const fdAccount = locked.get(req.fd_account_id!);
     if (!fdAccount) throw new AppError('This fixed deposit has no funded account to mature', 'VALIDATION');
-    const source = await one<{ id: number; balance: number; gl_control_id: number }>(
-      `SELECT sa.id, sa.balance, p.gl_control_id FROM savings_account sa JOIN savings_product p ON p.id = sa.product_id WHERE sa.id = ?`,
-      req.source_account_id,
-    );
+    const source = locked.get(req.source_account_id);
     if (!source) throw new AppError('Source account not found', 'NOT_FOUND');
 
     const scheduleTotal = await one<{ total: number }>(
@@ -394,8 +391,7 @@ export async function matureFixedDeposit(no: string, user: Actor): Promise<void>
           ...(wht > 0 ? [{ account: fdType.withholding_tax_gl_id!, debit: 0, credit: wht, narration: 'Withholding tax on fixed deposit interest' }] : []),
         ],
       });
-      fdBalance += netInterest;
-      await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', fdBalance, vd, fdAccount.id);
+      fdBalance = await savings.applyBalance(fdAccount, netInterest, { activityDate: vd });
       await insertTxn(req.member_id, fdAccount.id, netInterest, fdBalance, 'INTEREST', `Fixed deposit ${no} — interest at maturity`, j.id, user, vd);
     }
 
@@ -408,10 +404,9 @@ export async function matureFixedDeposit(no: string, user: Actor): Promise<void>
           { account: source.gl_control_id, debit: 0, credit: fdBalance, narration: 'Fixed deposit maturity payout' },
         ],
       });
-      await run('UPDATE savings_account SET balance = 0, last_activity = ? WHERE id = ?', vd, fdAccount.id);
+      await savings.applyBalance(fdAccount, -fdBalance, { activityDate: vd });
       await insertTxn(req.member_id, fdAccount.id, -fdBalance, 0, 'TRANSFER', `Fixed deposit ${no} — maturity payout`, j.id, user, vd);
-      const newSourceBalance = source.balance + fdBalance;
-      await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', newSourceBalance, vd, source.id);
+      const newSourceBalance = await savings.applyBalance(source, fdBalance, { activityDate: vd, reactivateDormant: true });
       await insertTxn(req.member_id, source.id, fdBalance, newSourceBalance, 'TRANSFER', `Fixed deposit ${no} — maturity payout`, j.id, user, vd);
       await closeAccount(fdAccount.id, vd);
       await run("UPDATE member_fixed_deposit SET status = 'Matured', processed_at = ?, processed_by = ? WHERE no = ?", new Date().toISOString(), user.username, no);
@@ -428,11 +423,9 @@ export async function matureFixedDeposit(no: string, user: Actor): Promise<void>
             { account: source.gl_control_id, debit: 0, credit: payout, narration: 'Fixed deposit roll-over interest payout' },
           ],
         });
-        fdBalance -= payout;
-        await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', fdBalance, vd, fdAccount.id);
+        fdBalance = await savings.applyBalance(fdAccount, -payout, { activityDate: vd });
         await insertTxn(req.member_id, fdAccount.id, -payout, fdBalance, 'TRANSFER', `Fixed deposit ${no} — roll-over interest payout`, j.id, user, vd);
-        const newSourceBalance = source.balance + payout;
-        await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', newSourceBalance, vd, source.id);
+        const newSourceBalance = await savings.applyBalance(source, payout, { activityDate: vd, reactivateDormant: true });
         await insertTxn(req.member_id, source.id, payout, newSourceBalance, 'TRANSFER', `Fixed deposit ${no} — roll-over interest payout`, j.id, user, vd);
       }
 
@@ -452,9 +445,10 @@ export async function matureFixedDeposit(no: string, user: Actor): Promise<void>
           { account: fdAccount.gl_control_id, debit: 0, credit: fdBalance, narration: 'Fixed deposit roll-over transfer' },
         ],
       });
-      await run('UPDATE savings_account SET balance = 0, last_activity = ? WHERE id = ?', vd, fdAccount.id);
+      await savings.applyBalance(fdAccount, -fdBalance, { activityDate: vd });
       await insertTxn(req.member_id, fdAccount.id, -fdBalance, 0, 'TRANSFER', `Fixed deposit ${no} — roll over to ${newNo}`, j2.id, user, vd);
-      await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', fdBalance, vd, newFdAccountId);
+      const newFdAccount = (await savings.lockAccount(newFdAccountId))!;
+      await savings.applyBalance(newFdAccount, fdBalance, { activityDate: vd });
       await insertTxn(req.member_id, newFdAccountId, fdBalance, fdBalance, 'TRANSFER', `Fixed deposit ${no} — roll over from ${no}`, j2.id, user, vd);
       await closeAccount(fdAccount.id, vd);
 
@@ -488,31 +482,26 @@ export async function terminateFixedDeposit(no: string, user: Actor): Promise<vo
     if (req.status !== 'Active') throw new AppError('Only an active fixed deposit can be terminated', 'VALIDATION');
     await assertNoLiveLien(no);
 
-    const fdAccount = await one<{ id: number; balance: number; gl_control_id: number }>(
-      `SELECT sa.id, sa.balance, p.gl_control_id FROM savings_account sa JOIN savings_product p ON p.id = sa.product_id WHERE sa.id = ?`,
-      req.fd_account_id!,
-    );
+    const locked = await savings.lockAccounts([req.fd_account_id!, req.source_account_id]);
+    const fdAccount = locked.get(req.fd_account_id!);
     if (!fdAccount) throw new AppError('This fixed deposit has no funded account to terminate', 'VALIDATION');
-    const source = await one<{ id: number; balance: number; gl_control_id: number }>(
-      `SELECT sa.id, sa.balance, p.gl_control_id FROM savings_account sa JOIN savings_product p ON p.id = sa.product_id WHERE sa.id = ?`,
-      req.source_account_id,
-    );
+    const source = locked.get(req.source_account_id);
     if (!source) throw new AppError('Source account not found', 'NOT_FOUND');
+    const principal = fdAccount.balance;
 
     const vd = await resolvePostingDate(user);
     const j = await postJournal({
       valueDate: vd, module: 'FIXED_DEPOSIT', eventType: 'TERMINATION',
       description: `Fixed deposit ${no} — early termination`, reference: no, memberId: req.member_id, user,
       lines: [
-        { account: fdAccount.gl_control_id, debit: fdAccount.balance, credit: 0, narration: 'Fixed deposit early termination' },
-        { account: source.gl_control_id, debit: 0, credit: fdAccount.balance, narration: 'Fixed deposit early termination' },
+        { account: fdAccount.gl_control_id, debit: principal, credit: 0, narration: 'Fixed deposit early termination' },
+        { account: source.gl_control_id, debit: 0, credit: principal, narration: 'Fixed deposit early termination' },
       ],
     });
-    await run('UPDATE savings_account SET balance = 0, last_activity = ? WHERE id = ?', vd, fdAccount.id);
-    await insertTxn(req.member_id, fdAccount.id, -fdAccount.balance, 0, 'TRANSFER', `Fixed deposit ${no} — early termination`, j.id, user, vd);
-    const newSourceBalance = source.balance + fdAccount.balance;
-    await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', newSourceBalance, vd, source.id);
-    await insertTxn(req.member_id, source.id, fdAccount.balance, newSourceBalance, 'TRANSFER', `Fixed deposit ${no} — early termination`, j.id, user, vd);
+    await savings.applyBalance(fdAccount, -principal, { activityDate: vd });
+    await insertTxn(req.member_id, fdAccount.id, -principal, 0, 'TRANSFER', `Fixed deposit ${no} — early termination`, j.id, user, vd);
+    const newSourceBalance = await savings.applyBalance(source, principal, { activityDate: vd, reactivateDormant: true });
+    await insertTxn(req.member_id, source.id, principal, newSourceBalance, 'TRANSFER', `Fixed deposit ${no} — early termination`, j.id, user, vd);
     await closeAccount(fdAccount.id, vd);
 
     await run("UPDATE member_fixed_deposit SET status = 'Terminated', processed_at = ?, processed_by = ? WHERE no = ?", new Date().toISOString(), user.username, no);

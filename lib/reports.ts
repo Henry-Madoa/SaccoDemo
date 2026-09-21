@@ -1,7 +1,8 @@
 import { one, all } from './db.ts';
 import { accountBalances, journalDateWindowSql } from './accounting.ts';
 import { getTrialBalance, resolveDimensionFilterIds, TRIAL_BALANCE_FILTER_FIELDS } from './gl.ts';
-import { PROVISION_RATE, CLASSIFICATION_ORDER } from './loans.ts';
+import { CLASSIFICATION_ORDER } from './loans.ts';
+import { regulatoryConfigAt, provisionRateUnder } from './regulatory.ts';
 import { myPendingWorkflowTaskCount } from './workflow.ts';
 import { buildFilterClause, type FilterCondition } from './listFilters.ts';
 import type {
@@ -178,10 +179,11 @@ export async function getPortfolioAtRisk(): Promise<PortfolioAtRisk> {
             COALESCE(SUM(arrears_amount),0) arrears
      FROM loan WHERE status='DISBURSED' GROUP BY classification`,
   );
+  const cfg = await regulatoryConfigAt();
   const rows: ParRow[] = CLASSIFICATION_ORDER.map((classification) => {
     const r = raw.find((x) => x.classification === classification);
     const balance = r?.balance ?? 0;
-    const rate = PROVISION_RATE[classification];
+    const rate = provisionRateUnder(classification, cfg);
     return {
       classification,
       loans: r?.loans ?? 0,

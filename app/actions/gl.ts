@@ -11,7 +11,7 @@ import {
 import { toCents } from '@/lib/format';
 import type { FilterCondition } from '@/lib/listFilters';
 import type {
-  AccountingPeriod, ActionResult, FormValues, GlAccount, GlAccountStructureType, GlAccountType,
+  AccountingPeriod, ActionResult, FormValues, GlAccount, GlAccountStructureType, GlAccountType, PrudentialClass,
   JournalLineInput, JournalRelatedEntries, PostedJournal,
 } from '@/lib/types';
 
@@ -110,6 +110,7 @@ export async function createGlAccount(values: FormValues): Promise<ActionResult<
       parent_code: String(values.parent_code || '') || null,
       account_type: (values.account_type || 'POSTING') as GlAccountStructureType,
       totaling: String(values.totaling || '').trim() || null,
+      prudential_class: (String(values.prudential_class || '') || null) as PrudentialClass | null,
     }, user);
     revalidatePath('/accounting/accounts');
     return created;
@@ -126,6 +127,7 @@ export async function updateGlAccount(code: string, values: FormValues): Promise
       account_type: (values.account_type || 'POSTING') as GlAccountStructureType,
       totaling: String(values.totaling || '').trim() || null,
       status: (String(values.status || 'ACTIVE') as 'ACTIVE' | 'INACTIVE'),
+      prudential_class: (String(values.prudential_class || '') || null) as PrudentialClass | null,
     }, user);
     revalidatePath('/accounting/accounts');
     return updated;

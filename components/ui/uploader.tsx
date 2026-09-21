@@ -6,7 +6,7 @@ import type { AttachmentEntity, UploadedFile, UploadSignature } from '@/lib/type
 
 type UploadKind =
   | 'logo' | 'photo' | 'attachment' | 'id_front' | 'id_back' | 'signature' | 'fingerprint1' | 'fingerprint2'
-  | 'junior_photo' | 'user_signature' | 'employee_photo' | 'employee_signature';
+  | 'junior_photo' | 'user_signature' | 'employee_photo' | 'employee_signature' | 'ceo_signature';
 
 const prettyBytes = (n: number) =>
   n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -14,6 +14,7 @@ const prettyBytes = (n: number) =>
 /** Longest edge, in pixels, that each kind is downscaled to before upload. */
 const MAX_DIMENSION: Record<UploadKind, number> = {
   logo: 1024,
+  ceo_signature: 1200,
   photo: 1600,
   attachment: 1920,
   id_front: 1600,

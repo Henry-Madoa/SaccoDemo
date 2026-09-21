@@ -64,7 +64,7 @@ export const listItems = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'i.no');
   return all<ItemListRow>(
     `${SELECT_ROW}
-     WHERE (i.no LIKE @like OR i.description LIKE @like)
+     WHERE (i.no ILIKE @like OR i.description ILIKE @like)
        ${clause}
      ${orderBy}`,
     { like: `%${String(search).trim()}%`, ...params },
@@ -136,7 +136,7 @@ export const listItemQuantitiesByLocation = (
      JOIN item i ON i.id = sku.item_id
      JOIN unit_of_measure buom ON buom.id = i.base_unit_of_measure_id
      JOIN location l ON l.id = sku.location_id
-     WHERE (i.no LIKE @like OR i.description LIKE @like OR l.code LIKE @like)
+     WHERE (i.no ILIKE @like OR i.description ILIKE @like OR l.code ILIKE @like)
        ${clause}
      ${orderBy}`,
     { like: `%${String(search).trim()}%`, ...params },

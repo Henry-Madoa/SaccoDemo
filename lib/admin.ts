@@ -2,7 +2,7 @@ import {
   one, all, run, tx, audit, hasAnyRow,
 } from './db.ts';
 import { AppError } from './errors.ts';
-import { hashPassword } from './auth.ts';
+import { hashPassword, destroyOtherSessions } from './auth.ts';
 import { requireAction } from './session.ts';
 import { setUserProfiles } from './profiles.ts';
 import { setUserPermissionSets } from './userPermissions.ts';
@@ -52,6 +52,8 @@ export interface RoleInput {
   name?: string;
   description?: string | null;
   lines?: RoleLineInput[];
+  /** Users holding the set must sign in with an authenticator code (lib/totp.ts). */
+  requireTwoFactor?: boolean;
 }
 
 async function replaceLines(roleId: number, lines: RoleLineInput[]): Promise<void> {
@@ -68,12 +70,12 @@ async function replaceLines(roleId: number, lines: RoleLineInput[]): Promise<voi
 }
 
 export async function createRole(
-  { name, description, lines = [] }: RoleInput,
+  { name, description, lines = [], requireTwoFactor = false }: RoleInput,
   user: Actor,
 ): Promise<{ id: number }> {
   if (!name) throw new AppError('Role name is required', 'VALIDATION');
   return tx(async () => {
-    const info = await run('INSERT INTO role (name, description) VALUES (?,?)', name, description || null);
+    const info = await run('INSERT INTO role (name, description, require_two_factor) VALUES (?,?,?)', name, description || null, !!requireTwoFactor);
     const id = Number(info.lastInsertRowid);
     await replaceLines(id, lines);
     await audit(user, 'ROLE_CREATE', 'role', id, { name, lines: lines.length });
@@ -83,7 +85,7 @@ export async function createRole(
 
 export async function updateRole(
   id: number,
-  { name, description, lines }: RoleInput,
+  { name, description, lines, requireTwoFactor }: RoleInput,
   user: Actor,
 ): Promise<Role> {
   const role = await one<Role>('SELECT * FROM role WHERE id = ?', id);
@@ -91,8 +93,8 @@ export async function updateRole(
   if (role.is_system) throw new AppError('The System Administrator role cannot be modified', 'SYSTEM_ROLE');
   return tx(async () => {
     await run(
-      `UPDATE role SET name=COALESCE(?,name), description=COALESCE(?,description) WHERE id=?`,
-      name ?? null, description ?? null, id,
+      `UPDATE role SET name=COALESCE(?,name), description=COALESCE(?,description), require_two_factor=COALESCE(?,require_two_factor) WHERE id=?`,
+      name ?? null, description ?? null, requireTwoFactor ?? null, id,
     );
     if (lines) await replaceLines(id, lines);
     await audit(user, 'ROLE_UPDATE', 'role', id, { lines: lines?.length });
@@ -105,6 +107,7 @@ export async function listUsers(): Promise<UserListRow[]> {
   const [rows, profileLinks, overrides, extraSets] = await Promise.all([
     all<Omit<UserListRow, 'profile_codes' | 'override_count' | 'extra_permission_set_names'>>(
       `SELECT u.id, u.username, u.full_name, u.email, u.phone, u.status, u.last_login_at, u.created_at, u.company_code,
+              u.failed_logins, u.locked_until, u.must_change_password, u.totp_enabled,
               r.name AS role_name, r.id AS role_id
        FROM app_user u JOIN role r ON r.id = u.role_id
        ORDER BY u.full_name`,
@@ -204,6 +207,13 @@ export async function updateUser(
     );
     // The company pin is the one field where '' means "clear" — undefined leaves it alone.
     if (company_code !== undefined) await run('UPDATE app_user SET company_code = ?::text WHERE id = ?', company_code || null, id);
+    if (password) {
+      // A reset signs the user out everywhere and clears any lockout — the new password is the
+      // only way back in. Deactivating an account drops its sessions the same way.
+      await run('UPDATE app_user SET password_changed_at = ?, must_change_password = true, failed_logins = 0, locked_until = NULL WHERE id = ?', new Date().toISOString(), id);
+      await destroyOtherSessions(Number(id));
+    }
+    if (status && status !== 'ACTIVE') await destroyOtherSessions(Number(id));
     if (profileIds !== undefined) await setUserProfiles(id, profileIds, user);
     if (permissionSetIds !== undefined) await setUserPermissionSets(id, permissionSetIds, user);
   });
@@ -389,7 +399,7 @@ export async function listAuditLog(
   const orderBy = buildOrderClause(AUDIT_SORT_COLUMNS, sort, 'id DESC');
   return all<AuditEntry>(
     `SELECT * FROM audit_log
-     WHERE (username LIKE @like OR action LIKE @like OR entity LIKE @like)
+     WHERE (username ILIKE @like OR action ILIKE @like OR entity ILIKE @like)
        ${clause}
      ${orderBy} LIMIT @limit`,
     { like: `%${String(search).trim()}%`, limit: Math.min(limit, 500), ...params },

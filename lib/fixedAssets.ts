@@ -74,7 +74,7 @@ export const listFixedAssets = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'fa.no');
   return all<FixedAssetListRow>(
     `${SELECT_ROW}
-     WHERE (fa.no LIKE @like OR fa.description LIKE @like OR fa.asset_tag LIKE @like OR fa.serial_no LIKE @like)
+     WHERE (fa.no ILIKE @like OR fa.description ILIKE @like OR fa.asset_tag ILIKE @like OR fa.serial_no ILIKE @like)
        ${clause}
      ${orderBy}`,
     { like: `%${String(search).trim()}%`, ...params },

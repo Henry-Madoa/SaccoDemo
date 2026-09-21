@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { FormModal } from '@/components/ui/form-modal';
 import { Field } from '@/components/ui/field';
 import { createGlAccount, updateGlAccount } from '@/app/actions/gl';
-import { GL_ACCOUNT_TYPES, GL_ACCOUNT_STRUCTURE_TYPES, PRODUCT_STATUSES } from '@/lib/constants';
+import { GL_ACCOUNT_TYPES, GL_ACCOUNT_STRUCTURE_TYPES, PRODUCT_STATUSES, PRUDENTIAL_CLASSES } from '@/lib/constants';
 import type { GlAccount, GlAccountStructureType } from '@/lib/types';
 
 export function GlAccountFormButton({ account, className = 'btn', children }: {
@@ -53,6 +53,8 @@ export function GlAccountFormButton({ account, className = 'btn', children }: {
             />
           ) : null}
           <Field name="parent_code" label="Parent code" placeholder="Optional" defaultValue={a?.parent_code ?? ''} />
+          <Field name="prudential_class" label="Counts as (prudential returns)" type="select" options={PRUDENTIAL_CLASSES} defaultValue={a?.prudential_class ?? ''}
+            hint="For the capital, liquidity and borrowing ratios. Left derived: equity = core capital, bank/cash = liquid asset, member deposit control = deposit; external borrowings must be tagged" />
           {a ? (
             <Field name="status" label="Status" type="select" options={PRODUCT_STATUSES} defaultValue={a.status} />
           ) : null}

@@ -344,7 +344,7 @@ async function PostedDocsTab({ search, view }: { search: string; view?: string }
     }>(
       `SELECT d.id, d.no, d.posting_date, d.amount, d.order_no, c.no AS customer_no, c.name AS customer_name
        FROM posted_sales_document d JOIN customer c ON c.id = d.customer_id
-       WHERE d.document_type = @type AND (d.no LIKE @like OR c.no LIKE @like OR c.name LIKE @like)
+       WHERE d.document_type = @type AND (d.no ILIKE @like OR c.no ILIKE @like OR c.name ILIKE @like)
        ORDER BY d.id DESC LIMIT 500`,
       { type: current.type, like: `%${String(search).trim()}%` },
     ),

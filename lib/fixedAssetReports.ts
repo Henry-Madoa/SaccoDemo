@@ -50,7 +50,7 @@ export async function getFaBookValueReport(
        AND e.depreciation_book_code = @book
        AND e.fa_posting_date <= @cutoff
      WHERE 1=1
-       ${search ? 'AND (fa.no LIKE @like OR fa.description LIKE @like)' : ''}
+       ${search ? 'AND (fa.no ILIKE @like OR fa.description ILIKE @like)' : ''}
        ${clause}
      GROUP BY fa.id, fa.no, fa.description, fa.fa_class_code, fa.disposal_date
      HAVING COALESCE(SUM(CASE WHEN e.fa_posting_type = 'Acquisition Cost' THEN e.amount ELSE 0 END), 0) <> 0

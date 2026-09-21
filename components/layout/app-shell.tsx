@@ -11,6 +11,9 @@ import { GlobalSearchProvider } from '@/components/layout/global-search';
 import { buildSearchIndex } from '@/lib/globalSearch';
 import { RoleExplorerProvider } from '@/components/layout/role-explorer';
 import { buildRoleExplorer } from '@/lib/roleExplorer';
+import { AssistantPanel } from '@/components/layout/assistant-panel';
+import { assistantConfigured } from '@/lib/assistant/assistant';
+import { scopeFor } from '@/lib/assistant/tools';
 
 export async function AppShell({ children }: { children: ReactNode }) {
   const user = await requireUser();
@@ -35,6 +38,8 @@ export async function AppShell({ children }: { children: ReactNode }) {
   const searchIndex = buildSearchIndex(user);
   // Business Central "Explore all" (the ☰ button): every Role Centre profile as an area.
   const explorerAreas = await buildRoleExplorer(user);
+  // The assistant (bottom-right): what this user may ask it about is decided here, server-side.
+  const assistantScope = scopeFor(user).can;
 
   return (
     <NavProvider>
@@ -45,6 +50,7 @@ export async function AppShell({ children }: { children: ReactNode }) {
             <Sidebar org={org} user={user} allowedPaths={allowedPaths} badges={badges} />
             <div className="main">{children}</div>
           </div>
+          <AssistantPanel enabled={assistantConfigured()} scope={assistantScope} />
         </RoleExplorerProvider>
       </GlobalSearchProvider>
     </NavProvider>

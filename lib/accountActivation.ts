@@ -13,6 +13,7 @@ import { AppError } from './errors.ts';
 import { diffFields, logTableChange } from './changeLog.ts';
 import { findMatchingWorkflow, findPendingRoutedTask, pickConditionFields, startWorkflow } from './workflow.ts';
 import { postTransactionCharges, previewTransactionChargeById } from './charges.ts';
+import { lockAccount, applyBalance } from './savings.ts';
 import { resolvePostingDate } from './postingDates.ts';
 import { buildFilterClause, type FilterCondition, type FilterFieldDef } from './listFilters.ts';
 import { buildOrderClause, type SortState } from './listSort.ts';
@@ -86,8 +87,8 @@ export const listAccountActivationRequests = (
   const orderBy = buildOrderClause(ACCOUNT_ACTIVATION_SORT_COLUMNS, sort, 'a.no DESC');
   return all<AccountActivationRequestWithDimensions>(
     `${SELECT_REQUEST}
-     WHERE (m.first_name LIKE @like OR m.last_name LIKE @like OR m.member_no LIKE @like
-        OR sa.account_no LIKE @like OR a.no LIKE @like)
+     WHERE (m.first_name ILIKE @like OR m.last_name ILIKE @like OR m.member_no ILIKE @like
+        OR sa.account_no ILIKE @like OR a.no ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,
@@ -423,11 +424,8 @@ export async function processAccountActivationRequest(no: string, user: Actor): 
     let feeJournalId: number | null = null;
 
     if (req.transaction_charge_id && req.debit_account_id) {
-      const debitAccount = await one<{ balance: number; account_no: string; gl_control_id: number }>(
-        `SELECT sa.balance, sa.account_no, p.gl_control_id
-         FROM savings_account sa JOIN savings_product p ON p.id = sa.product_id WHERE sa.id = ?`,
-        req.debit_account_id,
-      );
+      // Locked for the fee below — a live member account a teller may be moving at the same moment.
+      const debitAccount = await lockAccount(req.debit_account_id);
       if (!debitAccount) throw new AppError('Debit account not found', 'NOT_FOUND');
 
       const vd = await resolvePostingDate(user);
@@ -440,11 +438,7 @@ export async function processAccountActivationRequest(no: string, user: Actor): 
       if (charged) {
         feeJournalId = charged.journal.id;
         const total = charged.charges.reduce((sum, c) => sum + c.amount, 0);
-        const newBalance = debitAccount.balance - total;
-        await run(
-          'UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?',
-          newBalance, vd, req.debit_account_id,
-        );
+        const newBalance = await applyBalance(debitAccount, -total, { activityDate: vd });
         await run(
           `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id,
              savings_account_id, amount, running_balance, channel, description, journal_id, created_by)

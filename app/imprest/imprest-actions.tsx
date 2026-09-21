@@ -151,7 +151,7 @@ export function NewImprestButton({ lookups }: { lookups: ImprestLookups }) {
       <button type="button" className="btn" onClick={() => { setLines([emptyImprestLine()]); setOpen(true); }}>New imprest request</button>
       {open ? (
         <FormModal title="New imprest request" wide onClose={() => setOpen(false)} onSubmit={(v) => requestImprest(v, lines)}
-          submitLabel="Save" successTitle="Imprest request captured" successDetail={(d) => `${d.no} saved — send it for approval when ready`}>
+          submitLabel="Save" successTitle="Imprest request captured" successDetail={(d) => `${d.no} saved — send it for approval when ready`} redirectTo={(d) => `/imprest/view/${d.no}`}>
           <ImprestFields lookups={lookups} lines={lines} setLines={setLines} />
         </FormModal>
       ) : null}
@@ -414,7 +414,7 @@ export function NewPettyCashButton({ lookups, limit }: { lookups: ImprestLookups
       <button type="button" className="btn" onClick={() => { setLines([emptyPcLine()]); setOpen(true); }}>New petty cash</button>
       {open ? (
         <FormModal title="New petty cash request" wide onClose={() => setOpen(false)} onSubmit={(v) => requestPettyCash(v, lines)}
-          submitLabel="Save" successTitle="Petty cash captured" successDetail={(d) => `${d.no} saved — send it for approval when ready`}>
+          submitLabel="Save" successTitle="Petty cash captured" successDetail={(d) => `${d.no} saved — send it for approval when ready`} redirectTo={(d) => `/imprest/petty-cash/${d.no}`}>
           <PettyCashFields lookups={lookups} lines={lines} setLines={setLines} limit={limit} />
         </FormModal>
       ) : null}

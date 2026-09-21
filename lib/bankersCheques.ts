@@ -15,6 +15,7 @@ import {
 } from './db.ts';
 import { AppError } from './errors.ts';
 import { postJournal } from './accounting.ts';
+import { lockAccount, applyBalance } from './savings.ts';
 import { getJournal, type JournalDetail } from './gl.ts';
 import { getTransactionCharge, calculateTransactionCharges, postTransactionCharges } from './charges.ts';
 import { getChequeType } from './chequeTypes.ts';
@@ -89,8 +90,8 @@ export const listBankersCheques = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'b.no DESC');
   return all<BankersChequeView>(
     `${SELECT_ROW}
-     WHERE (b.no LIKE @like OR b.cheque_no LIKE @like OR m.member_no LIKE @like
-        OR m.first_name LIKE @like OR m.last_name LIKE @like OR sa.account_no LIKE @like OR b.payee_details LIKE @like)
+     WHERE (b.no ILIKE @like OR b.cheque_no ILIKE @like OR m.member_no ILIKE @like
+        OR m.first_name ILIKE @like OR m.last_name ILIKE @like OR sa.account_no ILIKE @like OR b.payee_details ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,
@@ -359,17 +360,13 @@ export async function postBankersCheque(
     if (req.status !== 'Approved') throw new AppError('Only an approved banker’s cheque can be posted', 'VALIDATION');
     if (!req.payee_details || !req.payee_details.trim()) throw new AppError('Payee details are required', 'VALIDATION');
     await assertMemberNotDormant(req.member_id, 'a banker’s cheque');
+    // Locked before the funds test so assertSellable() reads a balance nothing else can move.
+    const acct = await lockAccount(req.savings_account_id);
+    if (!acct) throw new AppError('Savings account not found', 'NOT_FOUND');
     const s = await assertSellable({ chequeTypeId: req.cheque_type_id, memberId: req.member_id, savingsAccountId: req.savings_account_id, amount: req.amount });
 
     const type = await getChequeType(req.cheque_type_id);
     if (!type) throw new AppError('Cheque type not found', 'NOT_FOUND');
-
-    const acct = await one<{ balance: Cents; gl_control_id: number }>(
-      `SELECT sa.balance, sp.gl_control_id
-       FROM savings_account sa JOIN savings_product sp ON sp.id = sa.product_id WHERE sa.id = ?`,
-      req.savings_account_id,
-    );
-    if (!acct) throw new AppError('Savings account not found', 'NOT_FOUND');
 
     const amount = Number(req.amount);
     const vd = await resolvePostingDate(user);
@@ -389,8 +386,7 @@ export async function postBankersCheque(
       ],
     });
 
-    let balance = acct.balance - amount;
-    await run('UPDATE savings_account SET balance = ?, last_activity = ?, version = version + 1 WHERE id = ?', balance, vd, req.savings_account_id);
+    let balance = await applyBalance(acct, -amount, { activityDate: vd });
     await run(
       `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id,
          amount, running_balance, channel, description, journal_id, created_by)
@@ -411,8 +407,7 @@ export async function postBankersCheque(
       });
       if (posted) {
         charged = posted.charges.reduce((sum, c) => sum + c.amount, 0);
-        balance -= charged;
-        await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', balance, vd, req.savings_account_id);
+        balance = await applyBalance(acct, -charged, { activityDate: vd });
         await run(
           `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id,
              amount, running_balance, channel, description, journal_id, created_by)
@@ -465,7 +460,7 @@ export async function bankersChequeSchedule(
   const params: Record<string, unknown> = {};
   if (from) { conds.push('b.posting_date >= @from'); params.from = from; }
   if (to) { conds.push('b.posting_date <= @to'); params.to = to; }
-  if (no) { conds.push('b.no LIKE @no'); params.no = `%${no}%`; }
+  if (no) { conds.push('b.no ILIKE @no'); params.no = `%${no}%`; }
   return all<BankersChequeScheduleRow>(
     `SELECT b.no, b.posting_date, b.cheque_no,
             (m.first_name || ' ' || m.last_name) AS account_name, sa.account_no,

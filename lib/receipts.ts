@@ -20,6 +20,7 @@
 import { one, all, run, tx, nextSequence, audit, hasAnyRow } from './db.ts';
 import { AppError } from './errors.ts';
 import { postJournal } from './accounting.ts';
+import { lockAccount, applyBalance } from './savings.ts';
 import { sendMail } from './mailer.ts';
 import { sendSms } from './sms.ts';
 import { formatDate, formatMoney } from './format.ts';
@@ -83,7 +84,7 @@ export const listReceipts = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'rh.no DESC');
   return all<ReceiptHeaderView>(
     `${SELECT_ROW}
-     WHERE (rh.no LIKE @like OR rh.description LIKE @like OR rh.external_document_no LIKE @like)
+     WHERE (rh.no ILIKE @like OR rh.description ILIKE @like OR rh.external_document_no ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,
@@ -712,13 +713,9 @@ async function unallocatedAccountFor(memberId: number, productId: number | null)
 async function writeMemberCredit(
   header: ReceiptHeader, credit: MemberCredit, vd: IsoDate, journalId: number, user: Actor,
 ): Promise<void> {
-  const acct = await one<{ balance: Cents }>('SELECT balance FROM savings_account WHERE id = ?', credit.accountId);
-  const next = Number(acct?.balance ?? 0) + credit.amount;
-  await run(
-    `UPDATE savings_account SET balance = ?, last_activity = ?, version = version + 1,
-       status = CASE WHEN status = 'DORMANT' THEN 'ACTIVE' ELSE status END WHERE id = ?`,
-    next, vd, credit.accountId,
-  );
+  const acct = await lockAccount(credit.accountId);
+  if (!acct) throw new AppError('Member account not found', 'NOT_FOUND');
+  const next = await applyBalance(acct, credit.amount, { activityDate: vd, reactivateDormant: true });
   await run(
     `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id,
        amount, running_balance, channel, description, journal_id, bank_account_id, created_by)
@@ -770,6 +767,7 @@ async function notifyMemberOfReceipt(header: ReceiptHeader, lines: ReceiptLine[]
       await sendSms({
         to: member.phone,
         source: 'RECEIPT',
+        reference: { type: 'RECEIPT', no: header.no },
         message: `Dear ${member.first_name}, we have received ${total} on receipt ${header.no}`
           + ` dated ${formatDate(header.posting_date)}. ${detail.slice(0, 2).join('; ')}.`
           + ` Thank you — ${sacco}.`,
@@ -779,6 +777,7 @@ async function notifyMemberOfReceipt(header: ReceiptHeader, lines: ReceiptLine[]
       await sendMail({
         to: member.email,
         subject: `Receipt ${header.no} — ${total} received`,
+        reference: { type: 'RECEIPT', no: header.no },
         html: `<p>Dear ${member.first_name},</p>`
           + `<p>We have received <b>${total}</b> on receipt <b>${header.no}</b> dated`
           + ` ${formatDate(header.posting_date)}.</p>`

@@ -9,7 +9,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useToast } from '@/components/ui/toast';
 import { useBeforeNext, useContinueEditing, useGoNext } from '@/components/ui/client-tabs';
 import { saveMemberApplication } from '@/app/actions/memberApplications';
-import { formatDate } from '@/lib/format';
+import { formatDate, codedName } from '@/lib/format';
 import {
   MEMBER_TITLES, GENDERS, MARITAL_STATUSES, EMPLOYMENT_STATUSES,
 } from '@/lib/constants';
@@ -304,12 +304,12 @@ export function ContactInfoCard({
               ) : null}
               <Field name="physical_address" label="Physical address" defaultValue={a.physical_address} />
               <SearchableSelect name="county_id" label="County"
-                items={counties} getValue={(c) => String(c.id)} getLabel={(c) => c.name}
+                items={counties} getValue={(c) => String(c.id)} getLabel={codedName}
                 value={countyId} onChange={(v) => { setCountyId(v); setSubCountyId(''); }}
                 placeholder="Search county…" emptyText="No matching counties" />
               <SearchableSelect name="sub_county_id" label="Sub-county" disabled={!countyId}
                 items={subCounties.filter((s) => String(s.county_id) === countyId)}
-                getValue={(s) => String(s.id)} getLabel={(s) => s.name}
+                getValue={(s) => String(s.id)} getLabel={codedName}
                 value={subCountyId} onChange={setSubCountyId}
                 placeholder={countyId ? 'Search sub-county…' : 'Select a county first'}
                 emptyText="No matching sub-counties" />

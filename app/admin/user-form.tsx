@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { FormModal } from '@/components/ui/form-modal';
 import { Field } from '@/components/ui/field';
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { saveUser } from '@/app/actions/admin';
+import { saveUser, unlockUserRequest, resetTwoFactorRequest } from '@/app/actions/admin';
+import { useRunAction } from '@/components/ui/run-action';
 import { USER_STATUSES } from '@/lib/constants';
 import { PASSWORD_RULES } from '@/lib/password';
 import type { Profile, RoleWithUsage, UserListRow } from '@/lib/types';
@@ -136,5 +137,33 @@ export function UserFormButton({ user, roles, profiles, companies = [], classNam
         </FormModal>
       ) : null}
     </>
+  );
+}
+
+/** Clears two-factor enrolment for a user who lost their device — shown only while it is on. */
+export function ResetTwoFactorButton({ user, className = 'btn sm ghost' }: { user: UserListRow; className?: string }) {
+  const { run, busy } = useRunAction();
+  return (
+    <button type="button" className={className} disabled={busy}
+      onClick={() => run(() => resetTwoFactorRequest(user.id), {
+        confirm: { title: `Reset two-factor sign-in for ${user.username}?`, message: 'Their authenticator enrolment and recovery codes are removed. They sign in with the password alone until they enrol again.', confirmLabel: 'Reset', danger: true },
+        successTitle: 'Two-factor sign-in reset',
+      })}>
+      {busy ? 'Working…' : 'Reset 2FA'}
+    </button>
+  );
+}
+
+/** Clears a sign-in lockout (lib/auth.ts) — shown only while the account is locked. */
+export function UnlockUserButton({ user, className = 'btn sm ghost' }: { user: UserListRow; className?: string }) {
+  const { run, busy } = useRunAction();
+  return (
+    <button type="button" className={className} disabled={busy}
+      onClick={() => run(() => unlockUserRequest(user.id), {
+        confirm: { title: `Unlock ${user.username}?`, message: 'The failed sign-in count is cleared and they can sign in again immediately.', confirmLabel: 'Unlock' },
+        successTitle: 'Account unlocked',
+      })}>
+      {busy ? 'Working…' : 'Unlock'}
+    </button>
   );
 }

@@ -36,7 +36,7 @@ export function NewLeaveApplicationButton({ employees, leaveTypes, self }: {
           onSubmit={requestLeaveApplication}
           submitLabel="Save"
           successTitle="Leave application created"
-          successDetail={(d) => `${d.no} saved — send it for approval when ready`}
+          successDetail={(d) => `${d.no} saved — send it for approval when ready`} redirectTo={(d) => `/leave-applications/view/${d.no}`}
         >
           {self ? <LockedEmployee employee={self} hint="Applications raised here are your own." /> : (
             <SearchableSelect id="f_employeeId" name="employeeId" label="Employee" required

@@ -171,7 +171,7 @@ export function NewDepositButton({ members, chequeTypes }: { members: EligibleMe
           onSubmit={requestChequeDeposit}
           submitLabel="Save"
           successTitle="Cheque deposit captured"
-          successDetail={(d) => `${d.no} — matures ${d.maturityDate}`}
+          successDetail={(d) => `${d.no} — matures ${d.maturityDate}`} redirectTo={(d) => `/cheque-deposits/view/${d.no}`}
         >
           <DepositFields members={members} chequeTypes={chequeTypes} />
         </FormModal>

@@ -384,7 +384,7 @@ function NewRequestForm({ members, onClose }: { members: EligibleMember[]; onClo
       onSubmit={requestStandingOrder}
       submitLabel="Save order"
       successTitle="Standing order captured"
-      successDetail={(d) => `${d.no} saved — send it for approval when you're ready`}
+      successDetail={(d) => `${d.no} saved — send it for approval when you're ready`} redirectTo={(d) => `/standing-orders/view/${d.no}`}
     >
       <StandingOrderFields members={members} memberId={memberId} setMemberId={setMemberId} />
     </FormModal>

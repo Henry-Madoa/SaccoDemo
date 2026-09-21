@@ -7,7 +7,7 @@ import { Field, readForm } from '@/components/ui/field';
 import { DefinitionList } from '@/components/ui/primitives';
 import { useToast } from '@/components/ui/toast';
 import { saveOrganisation } from '@/app/actions/admin';
-import { saveOrgLogo } from '@/app/actions/media';
+import { saveOrgLogo, saveOrgCeoSignature } from '@/app/actions/media';
 import { FilePicker } from '@/components/ui/uploader';
 import { SOCIETY_TYPES } from '@/lib/constants';
 import { formatDateTime, initials } from '@/lib/format';
@@ -17,10 +17,12 @@ export interface CompanyFormProps {
   org: Organisation;
   /** Resolved server-side: a Cloudinary delivery URL, or a legacy data URL. */
   logoSrc: string | null;
+  /** The CEO's signature on file — printed on every demand notice. */
+  signatureSrc: string | null;
   mediaEnabled: boolean;
 }
 
-export function CompanyForm({ org, logoSrc, mediaEnabled }: CompanyFormProps) {
+export function CompanyForm({ org, logoSrc, signatureSrc, mediaEnabled }: CompanyFormProps) {
   const formRef = useRef<HTMLFormElement>(null);
   const router = useRouter();
   const toast = useToast();
@@ -31,6 +33,8 @@ export function CompanyForm({ org, logoSrc, mediaEnabled }: CompanyFormProps) {
   // the preview has to be resynced explicitly or it goes stale after the
   // first upload.
   useEffect(() => setPreview(logoSrc), [logoSrc]);
+  const [signaturePreview, setSignaturePreview] = useState(signatureSrc);
+  useEffect(() => setSignaturePreview(signatureSrc), [signatureSrc]);
   const [name, setName] = useState(org.name ?? '');
   const [shortName, setShortName] = useState(org.short_name ?? '');
 
@@ -47,6 +51,18 @@ export function CompanyForm({ org, logoSrc, mediaEnabled }: CompanyFormProps) {
       const res = await saveOrgLogo(file);
       if (!res.ok) { toast('Could not update logo', res.error, 'err'); return; }
       toast(file ? 'Logo updated' : 'Logo removed', 'Live across the system', 'ok');
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applySignature = async (file: { publicId: string; originalFilename: string } | null) => {
+    setBusy(true);
+    try {
+      const res = await saveOrgCeoSignature(file);
+      if (!res.ok) { toast('Could not update signature', res.error, 'err'); return; }
+      toast(file ? 'Signature updated' : 'Signature removed', 'Used on every demand notice from now on', 'ok');
       router.refresh();
     } finally {
       setBusy(false);
@@ -169,6 +185,31 @@ export function CompanyForm({ org, logoSrc, mediaEnabled }: CompanyFormProps) {
                     Media storage is not configured. Set the <code>CLOUDINARY_*</code> environment variables to enable uploads.
                   </div>
                 )}
+              </div>
+            </div>
+          </Card>
+
+          <Card>
+            <h3>Chief Executive&apos;s signature</h3>
+            <div className="card-sub">
+              Signs every demand notice as &ldquo;The Chief Executive Officer&rdquo;. PNG or JPEG on a plain background.
+            </div>
+            <Field name="ceo_name" label="Name under the signature" defaultValue={org.ceo_name ?? ''} placeholder="e.g. Jane Wanjiru" />
+            <div className="logo-drop">
+              {signaturePreview
+                ? <img src={signaturePreview} alt="CEO signature" style={{ maxHeight: 70, objectFit: 'contain' }} />
+                : <div className="logo-empty" aria-hidden="true">✍</div>}
+              <div style={{ flex: 1 }}>
+                {mediaEnabled ? (
+                  <>
+                    <FilePicker kind="ceo_signature" accept="image/*" label="Upload signature" disabled={busy} onUploaded={applySignature} />
+                    {signaturePreview ? (
+                      <div className="inline" style={{ marginTop: 8 }}>
+                        <button type="button" className="btn ghost sm" disabled={busy} onClick={() => applySignature(null)}>Remove signature</button>
+                      </div>
+                    ) : null}
+                  </>
+                ) : <div className="note">Media storage is not configured.</div>}
               </div>
             </div>
           </Card>

@@ -17,6 +17,9 @@ const ORG_FIELDS = [
   'member_exit_notice_days', 'dormancy_days', 'instant_withdrawal_charge_id', 'inter_account_transfer_charge_id',
   'allow_posting_from', 'allow_posting_to', 'validate_cash_denomination', 'receipt_approval_limit',
   'petty_cash_limit', 'max_outstanding_imprests', 'imprest_control_account_id', 'imprest_surrender_period',
+  'loan_repayment_charge_id', 'defaulter_loan_product_id', 'credit_department_email', 'ceo_signature', 'ceo_name',
+  'loan_impairment_expense_account_id', 'loan_loss_allowance_account_id', 'loan_write_off_account_id', 'bad_debt_recovery_account_id',
+  'till_shortage_account_id', 'till_overage_account_id', 'mpesa_bank_account_id',
 ] as const satisfies readonly (keyof Organisation)[];
 
 export type OrgField = (typeof ORG_FIELDS)[number];

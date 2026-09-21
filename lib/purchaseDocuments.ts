@@ -96,7 +96,7 @@ export const listPurchaseDocuments = (
   return all<PurchaseHeaderView>(
     `${SELECT_ROW}
      WHERE ph.document_type = @docType
-       AND (ph.no LIKE @like OR v.no LIKE @like OR v.name LIKE @like OR ph.vendor_invoice_no LIKE @like)
+       AND (ph.no ILIKE @like OR v.no ILIKE @like OR v.name ILIKE @like OR ph.vendor_invoice_no ILIKE @like)
        ${view && view !== 'all' ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,

@@ -14,11 +14,11 @@ export const listCounties = (): Promise<CountyWithUsage[]> =>
      FROM county c
      LEFT JOIN sub_county s ON s.county_id = c.id
      LEFT JOIN member m ON m.county_id = c.id
-     GROUP BY c.id ORDER BY c.name`,
+     GROUP BY c.id ORDER BY c.code NULLS LAST, c.name`,
   );
 
 export const listActiveCounties = (): Promise<County[]> =>
-  all<County>("SELECT * FROM county WHERE status = 'ACTIVE' ORDER BY name");
+  all<County>("SELECT * FROM county WHERE status = 'ACTIVE' ORDER BY code NULLS LAST, name");
 
 export const listSubCounties = (): Promise<SubCountyWithUsage[]> =>
   all<SubCountyWithUsage>(
@@ -30,9 +30,11 @@ export const listSubCounties = (): Promise<SubCountyWithUsage[]> =>
   );
 
 export const listActiveSubCounties = (): Promise<SubCounty[]> =>
-  all<SubCounty>("SELECT * FROM sub_county WHERE status = 'ACTIVE' ORDER BY name");
+  all<SubCounty>("SELECT * FROM sub_county WHERE status = 'ACTIVE' ORDER BY code NULLS LAST, name");
 
 export interface CountyInput {
+  /** The official three-digit code; a new county without one is numbered after the last. */
+  code?: string | null;
   name?: string;
   status?: string | null;
 }
@@ -40,8 +42,23 @@ export interface CountyInput {
 /** A sub-county row as drafted in a county's own child grid — `id` is unset for a new row. */
 export interface SubCountyDraft {
   id?: number | string | null;
+  /** Left blank, the next <county code>-<nn> is assigned. */
+  code?: string | null;
   name: string;
   status?: string | null;
+}
+
+/** A county code is three digits; the next free one follows the highest on file. */
+async function resolveCountyCode(code: string | null | undefined, excludeId: number | null): Promise<string> {
+  const wanted = String(code ?? '').trim();
+  if (wanted) {
+    if (!/^\d{3}$/.test(wanted)) throw new AppError('A county code is three digits, e.g. 019', 'VALIDATION');
+    const clash = await one('SELECT 1 FROM county WHERE code = ? AND id <> ?', wanted, excludeId ?? -1);
+    if (clash) throw new AppError(`County code ${wanted} is already used`, 'DUPLICATE');
+    return wanted;
+  }
+  const max = await one<{ m: string | null }>('SELECT MAX(code) AS m FROM county');
+  return String((Number(max?.m ?? '0') || 0) + 1).padStart(3, '0');
 }
 
 /**
@@ -63,15 +80,27 @@ async function replaceSubCounties(countyId: number, rows: SubCountyDraft[]): Pro
     await run('DELETE FROM sub_county WHERE id = ?', old.id);
   }
 
+  const county = await one<{ code: string | null }>('SELECT code FROM county WHERE id = ?', countyId);
+  const prefix = county?.code ?? String(countyId).padStart(3, '0');
+  // Blank codes take the next <county>-<nn> after the highest already on file or in this grid.
+  let nextNo = Math.max(0, ...existing.map((s) => Number((s.code ?? '').split('-')[1]) || 0), ...rows.map((r) => Number(String(r.code ?? '').split('-')[1]) || 0));
   const seen = new Set<string>();
+  const seenCodes = new Set<string>();
   for (const row of rows) {
     const name = String(row.name || '').trim();
     if (!name) continue;
     const key = name.toLowerCase();
     if (seen.has(key)) throw new AppError(`Duplicate sub-county name "${name}"`, 'VALIDATION');
     seen.add(key);
+    let code = String(row.code ?? '').trim().toUpperCase();
+    if (!code) code = `${prefix}-${String(++nextNo).padStart(2, '0')}`;
+    if (seenCodes.has(code)) throw new AppError(`Duplicate sub-county code "${code}"`, 'VALIDATION');
+    seenCodes.add(code);
 
     const id = row.id ? Number(row.id) : null;
+    if (await one(`SELECT 1 FROM sub_county WHERE code = ? AND id ${id ? '<> ?' : 'IS NOT NULL'}`, ...(id ? [code, id] : [code]))) {
+      throw new AppError(`Sub-county code "${code}" is already used`, 'DUPLICATE');
+    }
     if (await one(
       `SELECT 1 FROM sub_county WHERE county_id = ? AND lower(name) = lower(?) AND id ${id ? '<> ?' : 'IS NOT NULL'}`,
       ...(id ? [countyId, name, id] : [countyId, name]),
@@ -80,15 +109,15 @@ async function replaceSubCounties(countyId: number, rows: SubCountyDraft[]): Pro
     }
 
     if (id) {
-      await run('UPDATE sub_county SET name=?, status=? WHERE id=? AND county_id=?', name, row.status || 'ACTIVE', id, countyId);
+      await run('UPDATE sub_county SET code=?, name=?, status=? WHERE id=? AND county_id=?', code, name, row.status || 'ACTIVE', id, countyId);
     } else {
-      await run('INSERT INTO sub_county (county_id, name, status) VALUES (?,?,?)', countyId, name, row.status || 'ACTIVE');
+      await run('INSERT INTO sub_county (county_id, code, name, status) VALUES (?,?,?,?)', countyId, code, name, row.status || 'ACTIVE');
     }
   }
 }
 
 export async function createCounty(
-  { name, status }: CountyInput,
+  { code, name, status }: CountyInput,
   subCountyRows: SubCountyDraft[],
   user: Actor,
 ): Promise<{ id: number }> {
@@ -98,7 +127,8 @@ export async function createCounty(
     if (await one('SELECT 1 FROM county WHERE name = ?', name)) {
       throw new AppError('That county already exists', 'DUPLICATE');
     }
-    const info = await run('INSERT INTO county (name, status) VALUES (?,?)', name, status || 'ACTIVE');
+    const resolvedCode = await resolveCountyCode(code, null);
+    const info = await run('INSERT INTO county (code, name, status) VALUES (?,?,?)', resolvedCode, name, status || 'ACTIVE');
     const id = Number(info.lastInsertRowid);
     await replaceSubCounties(id, subCountyRows);
     await audit(user, 'COUNTY_CREATE', 'county', id, { name, subCounties: subCountyRows.length });
@@ -108,14 +138,15 @@ export async function createCounty(
 
 export async function updateCounty(
   id: number,
-  { name, status }: CountyInput,
+  { code, name, status }: CountyInput,
   subCountyRows: SubCountyDraft[],
   user: Actor,
 ): Promise<County> {
   return tx(async () => {
+    const resolvedCode = await resolveCountyCode(code, id);
     await run(
-      'UPDATE county SET name=COALESCE(?,name), status=COALESCE(?,status) WHERE id=?',
-      name ?? null, status ?? null, id,
+      'UPDATE county SET code=?, name=COALESCE(?,name), status=COALESCE(?,status) WHERE id=?',
+      resolvedCode, name ?? null, status ?? null, id,
     );
     await replaceSubCounties(id, subCountyRows);
     await audit(user, 'COUNTY_UPDATE', 'county', id, { name, status, subCounties: subCountyRows.length });

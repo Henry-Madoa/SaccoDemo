@@ -6,6 +6,7 @@
 import { authenticateRequest, logCall, WsError } from '@/lib/webServices';
 import { handleSoap, faultFor } from '@/lib/webServices/soap';
 import { companyRegistry, withCompany } from '@/lib/db';
+import { rateLimit, clientIp, tooManyRequests, LIMITS } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,6 +17,14 @@ async function serve(request: Request, ctx: Ctx): Promise<Response> {
   const { path = [] } = await ctx.params;
   const url = new URL(request.url);
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0].trim() ?? null;
+  // Per-address throttle before any work: a tighter one until the caller has authenticated.
+  {
+    const addr = clientIp(request.headers);
+    const all = rateLimit(`ws:${addr}`, LIMITS.webServicePerIp.limit, LIMITS.webServicePerIp.windowMs);
+    if (!all.ok) return tooManyRequests(all);
+    const unauth = rateLimit(`ws-unauth:${addr}`, LIMITS.webServiceUnauthPerIp.limit, LIMITS.webServiceUnauthPerIp.windowMs);
+    if (!request.headers.get('authorization') && !request.headers.get('cookie') && !unauth.ok) return tooManyRequests(unauth);
+  }
   let username: string | null = null;
   let result;
   try {
@@ -30,6 +39,10 @@ async function serve(request: Request, ctx: Ctx): Promise<Response> {
       result = await withCompany(company?.schema_name ?? 'public', async () => {
         const user = await authenticateRequest(request);
         username = user?.username ?? null;
+        if (user?.webServiceKey?.ratePerMinute) {
+          const own = rateLimit(`ws-key:${user.webServiceKey.id}`, user.webServiceKey.ratePerMinute, 60_000);
+          if (!own.ok) throw new WsError(429, 'TooManyRequests', `This access key is limited to ${user.webServiceKey.ratePerMinute} requests a minute`);
+        }
         return handleSoap(request, path, user, company ? `${url.origin}/WS/${company.code}` : `${url.origin}/WS`);
       });
     }

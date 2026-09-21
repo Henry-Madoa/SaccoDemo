@@ -251,7 +251,7 @@ function NewRequestForm({ members, presetMemberId, onClose }: NewRequestFormProp
       onSubmit={requestAccountActivation}
       submitLabel="Save request"
       successTitle="Request captured"
-      successDetail={(d) => `${d.no} saved — send it for approval when you're ready`}
+      successDetail={(d) => `${d.no} saved — send it for approval when you're ready`} redirectTo={(d) => `/account-activations/view/${d.no}`}
     >
       <MemberSelect id="f_memberId" name="memberId" members={members} value={memberId}
         onChange={setMemberId} required />

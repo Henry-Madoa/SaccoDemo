@@ -329,7 +329,8 @@ async function documentRaisedAt(
 
 const align = (c: PrintColumn): string => `ta-${c.align ?? 'left'}`;
 
-function headerBlock(doc: PrintDocument): string {
+/** The letterhead on its own — for a `custom_html` document (a letter) that lays out its own body. */
+export function headerBlock(doc: PrintDocument): string {
   const b = doc.brand;
   return `
   <header class="dp-head">

@@ -85,6 +85,7 @@ function RoleEditModal({ role, pages, onClose }: {
         <Field name="name" label="Name" defaultValue={r?.name} required />
         <Field name="description" label="Description" defaultValue={r?.description} />
       </div>
+      <Field name="require_two_factor" label="Require two-factor sign-in (authenticator app) for users holding this set" type="checkbox" defaultValue={r?.require_two_factor ? 1 : 0} />
 
       <div className="card-sub" style={{ marginTop: 8 }}>
         Each line grants rights on one object — a Table (Read/Insert/Modify/Delete) or a

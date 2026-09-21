@@ -41,6 +41,83 @@ export function getAccount(id: number): Promise<SavingsAccountFull | undefined> 
   );
 }
 
+/**
+ * The same shape as getAccount(), but the savings_account row is locked (FOR UPDATE) until the
+ * surrounding transaction ends — so every balance check and write in that transaction sees the
+ * row as it really is, not as it was when the form was opened. Two tellers, or a teller and a
+ * standing-order run, hitting one account at once are serialised here: the second waits, then
+ * reads the balance the first one left. Meaningless outside tx(): PostgreSQL releases the lock
+ * at the end of the statement.
+ */
+export function lockAccount(id: number): Promise<SavingsAccountFull | undefined> {
+  return one<SavingsAccountFull>(
+    `SELECT sa.*, p.name AS product_name, p.code AS product_code, p.category,
+            p.min_balance, p.allow_withdrawal, p.withdrawal_fee,
+            p.gl_control_id, p.gl_fee_income_id, p.is_loanable_base, p.is_business_account,
+            m.member_no, m.first_name, m.last_name
+     FROM savings_account sa
+     JOIN savings_product p ON p.id = sa.product_id
+     JOIN member m ON m.id = sa.member_id
+     WHERE sa.id = ?
+     FOR UPDATE OF sa`,
+    id,
+  );
+}
+
+export interface ApplyBalanceOptions {
+  /** Stamp last_activity with this date (a real member movement); omitted for a reversal. */
+  activityDate?: IsoDate | null;
+  /** A deposit wakes a DORMANT account. */
+  reactivateDormant?: boolean;
+}
+
+/**
+ * Several accounts locked in one transaction — always in ascending id order, whichever order
+ * the caller names them in, so two transfers running A→B and B→A at once queue up behind each
+ * other instead of deadlocking. Keyed by id; a missing account is simply absent from the map.
+ */
+export async function lockAccounts(ids: readonly number[]): Promise<Map<number, SavingsAccountFull>> {
+  const out = new Map<number, SavingsAccountFull>();
+  for (const id of [...new Set(ids)].sort((a, b) => a - b)) {
+    const acct = await lockAccount(id);
+    if (acct) out.set(id, acct);
+  }
+  return out;
+}
+
+/**
+ * Move a savings balance by `delta` — the one writer of savings_account.balance. Relative, not
+ * absolute, and guarded by the optimistic-lock `version` the caller read (normally through
+ * lockAccount(), in which case the guard can never fire — it is the belt to that lock's braces
+ * for any caller that reads the row without locking it). Returns the new balance, and keeps the
+ * caller's copy of the row in step (balance and version) so it can be applied to again — a
+ * posting followed by its charge, say — without re-reading.
+ */
+export async function applyBalance(
+  acct: Pick<SavingsAccountFull, 'id' | 'version'> & { balance?: Cents }, delta: Cents,
+  { activityDate = null, reactivateDormant = false }: ApplyBalanceOptions = {},
+): Promise<Cents> {
+  const row = await one<{ balance: Cents }>(
+    `UPDATE savings_account
+        SET balance = balance + ?,
+            last_activity = COALESCE(?, last_activity),
+            status = CASE WHEN ? AND status = 'DORMANT' THEN 'ACTIVE' ELSE status END,
+            version = version + 1
+      WHERE id = ? AND version = ?
+      RETURNING balance`,
+    Math.round(delta), activityDate, reactivateDormant, acct.id, acct.version,
+  );
+  if (!row) {
+    throw new PostingError(
+      'This account was updated by another transaction a moment ago — please review the balance and try again',
+      'CONCURRENT_UPDATE',
+    );
+  }
+  acct.version += 1;
+  if (acct.balance !== undefined) acct.balance = row.balance;
+  return row.balance;
+}
+
 /** The account immediately before/after this one by id — for the card's Business-Central-style
  *  Previous/Next navigation. */
 export async function getAdjacentAccountIds(id: number): Promise<{ prevId: number | null; nextId: number | null }> {
@@ -103,8 +180,8 @@ export function listAccounts(
      FROM savings_account sa
      JOIN savings_product p ON p.id = sa.product_id
      JOIN member m ON m.id = sa.member_id
-     WHERE (sa.account_no LIKE @like OR m.member_no LIKE @like
-        OR m.first_name LIKE @like OR m.last_name LIKE @like)
+     WHERE (sa.account_no ILIKE @like OR m.member_no ILIKE @like
+        OR m.first_name ILIKE @like OR m.last_name ILIKE @like)
        ${clause}
      ${orderBy} LIMIT 200`,
     { like: `%${String(search).trim()}%`, ...params },
@@ -230,16 +307,22 @@ export async function deposit({
 }: DepositInput): Promise<PostingResult> {
   amount = Math.round(amount);
   if (!(amount > 0)) throw new PostingError('Deposit amount must be greater than zero', 'INVALID_AMOUNT');
-  const acct = await getAccount(accountId);
-  if (!acct) throw new PostingError('Savings account not found', 'ACCOUNT_NOT_FOUND');
-  if (acct.status === 'CLOSED') throw new PostingError('Account is closed', 'ACCOUNT_CLOSED');
-  if (acct.status === 'FROZEN') throw new PostingError('Account is frozen — posting prohibited', 'ACCOUNT_FROZEN');
-  if (acct.status === 'INACTIVE') throw new PostingError('Account is inactive — posting prohibited', 'ACCOUNT_INACTIVE');
+  const assertPostable = (acct: SavingsAccountFull | undefined): SavingsAccountFull => {
+    if (!acct) throw new PostingError('Savings account not found', 'ACCOUNT_NOT_FOUND');
+    if (acct.status === 'CLOSED') throw new PostingError('Account is closed', 'ACCOUNT_CLOSED');
+    if (acct.status === 'FROZEN') throw new PostingError('Account is frozen — posting prohibited', 'ACCOUNT_FROZEN');
+    if (acct.status === 'INACTIVE') throw new PostingError('Account is inactive — posting prohibited', 'ACCOUNT_INACTIVE');
+    return acct;
+  };
+  // Checked once here, cheaply and before any transaction, so an obviously bad request fails
+  // fast — and again on the locked row inside, which is the check that actually counts.
+  assertPostable(await getAccount(accountId));
 
   // An explicit valueDate (a form that lets an officer backdate/pick one) always wins; otherwise
   // this follows the acting user's own Work Date, same as every other posting in the system.
   const vd = valueDate || await resolvePostingDate(user);
   const res = await tx<PostingResult>(async () => {
+    const acct = assertPostable(await lockAccount(accountId));
     if (idempotencyKey) {
       const dup = await one<Txn>('SELECT * FROM txn WHERE txn_ref = ?', idempotencyKey);
       if (dup) return { duplicate: true, txn: dup, balance: acct.balance };
@@ -258,12 +341,7 @@ export async function deposit({
         { account: acct.gl_control_id, debit: 0, credit: amount },
       ],
     });
-    const newBal = acct.balance + amount;
-    await run(
-      `UPDATE savings_account SET balance = ?, last_activity = ?, version = version + 1,
-        status = CASE WHEN status = 'DORMANT' THEN 'ACTIVE' ELSE status END WHERE id = ?`,
-      newBal, vd, accountId,
-    );
+    const newBal = await applyBalance(acct, amount, { activityDate: vd, reactivateDormant: true });
     const info = await run(
       `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id,
          savings_account_id, amount, running_balance, channel, description, journal_id, created_by)
@@ -282,30 +360,36 @@ export async function deposit({
   return res;
 }
 
-export interface WithdrawInput extends DepositInput {}
+export type WithdrawInput = DepositInput;
 
 export async function withdraw({
   accountId, amount, channel = 'TELLER', valueDate, description, user = null, idempotencyKey = null,
 }: WithdrawInput): Promise<PostingResult> {
   amount = Math.round(amount);
   if (!(amount > 0)) throw new PostingError('Withdrawal amount must be greater than zero', 'INVALID_AMOUNT');
-  const acct = await getAccount(accountId);
-  if (!acct) throw new PostingError('Savings account not found', 'ACCOUNT_NOT_FOUND');
-  if (acct.status !== 'ACTIVE') throw new PostingError(`Account status is ${acct.status} — withdrawal prohibited`, 'ACCOUNT_NOT_ACTIVE');
-  if (!acct.allow_withdrawal) throw new PostingError(`${acct.product_name} does not permit withdrawals`, 'WITHDRAWAL_NOT_ALLOWED');
-  await assertMemberNotDormant(acct.member_id, 'a withdrawal');
-
-  const fee = acct.withdrawal_fee || 0;
-  const available = acct.balance - acct.hold_amount - acct.min_balance;
-  if (amount + fee > available) {
-    throw new PostingError(
-      `Insufficient available funds. Available ${(available / 100).toFixed(2)}, requested ${((amount + fee) / 100).toFixed(2)} (incl. fee)`,
-      'INSUFFICIENT_FUNDS',
-    );
-  }
+  const assertWithdrawable = (acct: SavingsAccountFull | undefined): SavingsAccountFull & { fee: Cents } => {
+    if (!acct) throw new PostingError('Savings account not found', 'ACCOUNT_NOT_FOUND');
+    if (acct.status !== 'ACTIVE') throw new PostingError(`Account status is ${acct.status} — withdrawal prohibited`, 'ACCOUNT_NOT_ACTIVE');
+    if (!acct.allow_withdrawal) throw new PostingError(`${acct.product_name} does not permit withdrawals`, 'WITHDRAWAL_NOT_ALLOWED');
+    const fee = acct.withdrawal_fee || 0;
+    const available = acct.balance - acct.hold_amount - acct.min_balance;
+    if (amount + fee > available) {
+      throw new PostingError(
+        `Insufficient available funds. Available ${(available / 100).toFixed(2)}, requested ${((amount + fee) / 100).toFixed(2)} (incl. fee)`,
+        'INSUFFICIENT_FUNDS',
+      );
+    }
+    return { ...acct, fee };
+  };
+  // Fast, unlocked pre-check; the funds test that actually decides is the one on the locked row
+  // inside the transaction, so two withdrawals racing for the same balance cannot both pass.
+  const pre = assertWithdrawable(await getAccount(accountId));
+  await assertMemberNotDormant(pre.member_id, 'a withdrawal');
 
   const vd = valueDate || await resolvePostingDate(user);
   const res = await tx<PostingResult>(async () => {
+    const acct = assertWithdrawable(await lockAccount(accountId));
+    const { fee } = acct;
     const lines: JournalLineInput[] = [
       { account: acct.gl_control_id, debit: amount, credit: 0, narration: 'Member withdrawal' },
       { account: CHANNEL_GL[channel] || CHANNEL_GL.TELLER, debit: 0, credit: amount },
@@ -319,11 +403,7 @@ export async function withdraw({
       description: description || `Withdrawal from ${acct.account_no}`,
       memberId: acct.member_id, user, idempotencyKey, lines,
     });
-    const newBal = acct.balance - amount - fee;
-    await run(
-      'UPDATE savings_account SET balance = ?, last_activity = ?, version = version + 1 WHERE id = ?',
-      newBal, vd, accountId,
-    );
+    const newBal = await applyBalance(acct, -(amount + fee), { activityDate: vd });
     const info = await run(
       `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id,
          savings_account_id, amount, running_balance, channel, description, journal_id, created_by)
@@ -339,7 +419,7 @@ export async function withdraw({
     };
   });
 
-  await audit(user, 'SAVINGS_WITHDRAWAL', 'savings_account', accountId, { amount, fee, channel });
+  await audit(user, 'SAVINGS_WITHDRAWAL', 'savings_account', accountId, { amount, fee: res.fee, channel });
   return res;
 }
 
@@ -363,10 +443,13 @@ export async function reverseTxn(
 
   const vd = await resolvePostingDate(user);
   const res = await tx(async () => {
+    const acct = (await lockAccount(t.savings_account_id!))!;
+    // Re-read under the account lock: a second reversal of the same txn waits here, then finds
+    // it already reversed instead of unwinding it twice.
+    const fresh = await one<Pick<Txn, 'status'>>('SELECT status FROM txn WHERE id = ?', txnId);
+    if (fresh?.status === 'REVERSED') throw new PostingError('Transaction already reversed', 'ALREADY_REVERSED');
     const rev = await reverseJournal(t.journal_id!, user, reason, vd);
-    const acct = (await getAccount(t.savings_account_id!))!;
-    const newBal = acct.balance - t.amount;
-    await run('UPDATE savings_account SET balance = ?, version = version + 1 WHERE id = ?', newBal, acct.id);
+    const newBal = await applyBalance(acct, -t.amount);
     await run("UPDATE txn SET status = 'REVERSED' WHERE id = ?", txnId);
     await run(
       `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id,

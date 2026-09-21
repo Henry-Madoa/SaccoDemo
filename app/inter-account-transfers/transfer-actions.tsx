@@ -192,7 +192,7 @@ export function NewTransferButton({ members, canCrossMember }: { members: Eligib
           onSubmit={requestInterAccountTransfer}
           submitLabel="Save"
           successTitle="Transfer captured"
-          successDetail={(d) => `${d.no} saved — send it for approval when ready`}
+          successDetail={(d) => `${d.no} saved — send it for approval when ready`} redirectTo={(d) => `/inter-account-transfers/view/${d.no}`}
         >
           <TransferFields members={members} canCrossMember={canCrossMember} />
         </FormModal>

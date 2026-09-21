@@ -31,7 +31,7 @@ import { getOrg } from './org.ts';
 import { repay } from './loanService.ts';
 import { postTransactionCharges } from './charges.ts';
 import { postJournal } from './accounting.ts';
-import { CHANNEL_GL } from './savings.ts';
+import { CHANNEL_GL, lockAccount, applyBalance } from './savings.ts';
 import { today } from './format.ts';
 import { resolvePostingDate } from './postingDates.ts';
 import { EXIT_TYPES } from './constants.ts';
@@ -94,7 +94,7 @@ export const listMemberExits = (
   const orderBy = buildOrderClause(MEMBER_EXIT_SORT_COLUMNS, sort, 'e.no DESC');
   return all<MemberExitWithDetails>(
     `${SELECT_EXIT}
-     WHERE (e.no LIKE @like OR m.member_no LIKE @like OR m.first_name LIKE @like OR m.last_name LIKE @like)
+     WHERE (e.no ILIKE @like OR m.member_no ILIKE @like OR m.first_name ILIKE @like OR m.last_name ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,
@@ -445,14 +445,15 @@ export async function processMemberExit(no: string, user: Actor): Promise<{ memb
       throw new AppError('Liabilities exceed assets — this member exit cannot be processed', 'VALIDATION');
     }
 
-    const withdrawable = await one<{ id: number; account_no: string; balance: number; gl_control_id: number; min_balance: number }>(
-      `SELECT sa.id, sa.account_no, sa.balance, p.gl_control_id, p.min_balance
-       FROM savings_account sa JOIN savings_product p ON p.id = sa.product_id
+    const withdrawableId = await one<{ id: number }>(
+      `SELECT sa.id FROM savings_account sa JOIN savings_product p ON p.id = sa.product_id
        WHERE sa.member_id = ? AND sa.status = 'ACTIVE' AND p.category = 'WITHDRAWABLE DEPOSIT'
        ORDER BY sa.id LIMIT 1`,
       req.member_id,
     );
-    if (!withdrawable) throw new AppError('This member has no active withdrawable deposit account to settle into', 'VALIDATION');
+    if (!withdrawableId) throw new AppError('This member has no active withdrawable deposit account to settle into', 'VALIDATION');
+    // Locked for the whole exit; every balance move below is relative (lib/savings.ts applyBalance).
+    const withdrawable = (await lockAccount(withdrawableId.id))!;
 
     // Posting Date follows the acting user's own Work Date — every posting below re-validates it
     // against their effective Allow Posting range via postJournal() itself.
@@ -467,11 +468,7 @@ export async function processMemberExit(no: string, user: Actor): Promise<{ memb
     // transfer, no teller/cash leg, mirroring AL's "Acc. Transfer" postings.
     for (const line of lines) {
       if (line.entry_type !== 'ASSET' || line.is_share_capital || !line.savings_account_id) continue;
-      const source = await one<{ id: number; account_no: string; balance: number; gl_control_id: number }>(
-        `SELECT sa.id, sa.account_no, sa.balance, p.gl_control_id
-         FROM savings_account sa JOIN savings_product p ON p.id = sa.product_id WHERE sa.id = ?`,
-        line.savings_account_id,
-      );
+      const source = await lockAccount(line.savings_account_id);
       if (!source || source.balance <= 0) continue;
       const amount = source.balance;
       const j = await postJournal({
@@ -483,12 +480,8 @@ export async function processMemberExit(no: string, user: Actor): Promise<{ memb
           { account: withdrawable.gl_control_id, debit: 0, credit: amount, narration: 'Member exit — asset consolidated' },
         ],
       });
-      await run('UPDATE savings_account SET balance = 0, last_activity = ? WHERE id = ?', vd, source.id);
-      withdrawableBalance += amount;
-      await run(
-        `UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?`,
-        withdrawableBalance, vd, withdrawable.id,
-      );
+      await applyBalance(source, -amount, { activityDate: vd });
+      withdrawableBalance = await applyBalance(withdrawable, amount, { activityDate: vd });
       await run(
         `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id, amount, running_balance, channel, description, journal_id, created_by)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -524,6 +517,10 @@ export async function processMemberExit(no: string, user: Actor): Promise<{ memb
       });
       withdrawableBalance -= loanRow.owed;
     }
+    // repay() moved the withdrawable balance through its own lock on the same row inside this
+    // transaction; re-read so the writes below apply to the row as it now is.
+    const settled = (await lockAccount(withdrawable.id))!;
+    withdrawableBalance = settled.balance;
 
     // The exit charge, if configured — the same generic self-balancing primitive Member Charging
     // and Account Activation's reactivation fee already use.
@@ -537,8 +534,7 @@ export async function processMemberExit(no: string, user: Actor): Promise<{ memb
       });
       if (posted) {
         const total = posted.charges.reduce((sum, c) => sum + c.amount, 0);
-        withdrawableBalance -= total;
-        await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', withdrawableBalance, vd, withdrawable.id);
+        withdrawableBalance = await applyBalance(settled, -total, { activityDate: vd });
         await run(
           `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id, amount, running_balance, channel, description, journal_id, created_by)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -564,7 +560,7 @@ export async function processMemberExit(no: string, user: Actor): Promise<{ memb
           { account: CHANNEL_GL[channel], debit: 0, credit: withdrawableBalance, narration: 'Member exit final payout' },
         ],
       });
-      await run('UPDATE savings_account SET balance = 0, last_activity = ? WHERE id = ?', vd, withdrawable.id);
+      await applyBalance(settled, -withdrawableBalance, { activityDate: vd });
       await run(
         `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id, amount, running_balance, channel, description, journal_id, created_by)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,

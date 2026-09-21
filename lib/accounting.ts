@@ -9,7 +9,7 @@
  *   - idempotency keys are never posted twice
  * so member/savings/loan subsidiary balances can never diverge from the GL.
  */
-import { one, all, run, nextSequence } from './db.ts';
+import { one, all, run, tx, nextSequence } from './db.ts';
 import { PostingError } from './errors.ts';
 import { canReverseJournal } from './workflow.ts';
 import { assertPostingDateAllowed, resolvePostingDate } from './postingDates.ts';
@@ -70,8 +70,19 @@ async function resolveMemberDimensions(
   return { gd1: row?.global_dimension_1_id ?? null, gd2: row?.global_dimension_2_id ?? null };
 }
 
-/** Post a balanced double-entry journal. */
-export async function postJournal(opts: PostJournalOptions): Promise<PostedJournal> {
+/**
+ * Post a balanced double-entry journal.
+ *
+ * Always runs inside a transaction of its own — tx() joins the caller's if one is already
+ * open, so a service that wraps a posting together with its subledger writes is unchanged,
+ * while a bare caller (a manual G/L journal, a bank-reconciliation posting) can no longer
+ * leave a header with half its lines behind if the connection drops mid-loop.
+ */
+export function postJournal(opts: PostJournalOptions): Promise<PostedJournal> {
+  return tx(() => postJournalInTx(opts));
+}
+
+async function postJournalInTx(opts: PostJournalOptions): Promise<PostedJournal> {
   const {
     valueDate, module: sourceModule, eventType, description,
     reference = null, memberId = null, lines = [], user = null, idempotencyKey = null,
@@ -184,16 +195,30 @@ export async function postJournal(opts: PostJournalOptions): Promise<PostedJourn
   // manual G/L journal has no such document, so it's the one case this falls back to the
   // journal's own auto-generated number instead of staying blank.
   const effectiveReference = reference ?? (sourceModule === 'GL' && eventType === 'MANUAL' ? journalNo : null);
+  // The idempotency read above is not enough on its own: two replays of the same callback can
+  // both pass it before either has inserted. ON CONFLICT closes that window — PostgreSQL makes
+  // the second insert wait for the first transaction, then sees the key and inserts nothing —
+  // and the loser re-reads the winner's journal instead of failing on the unique index. Only
+  // the journal number it already drew goes unused.
   const info = await run(
     `INSERT INTO journal (journal_no, value_date, posted_at, source_module, event_type,
       description, reference, member_id, amount, posted_by, idempotency_key,
       global_dimension_1_id, global_dimension_2_id, currency_code, currency_factor, closing_entry)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+     ${idempotencyKey ? 'ON CONFLICT (idempotency_key) DO NOTHING' : ''}
+     RETURNING id`,
     journalNo, valueDate, now, sourceModule, eventType,
     description || null, effectiveReference, memberId, totalDebitLcy,
     user ? user.username : 'system', idempotencyKey,
     headerGd1, headerGd2, currencyCode, currencyFactor, closingEntry ? 1 : 0,
   );
+  if (idempotencyKey && info.changes === 0) {
+    const winner = await one<PostedJournal>(
+      'SELECT id, journal_no, amount FROM journal WHERE idempotency_key = ?', idempotencyKey,
+    );
+    if (winner) return { ...winner, duplicate: true };
+    throw new PostingError('Journal insert conflicted but the original could not be read', 'IDEMPOTENCY_CONFLICT');
+  }
   const journalId = Number(info.lastInsertRowid);
 
   const INS_LINE = `INSERT INTO journal_line
@@ -249,7 +274,19 @@ export async function postJournal(opts: PostJournalOptions): Promise<PostedJourn
 }
 
 /** Reverse a journal with compensating entries. The original is never altered. */
-export async function reverseJournal(
+export function reverseJournal(
+  journalId: number,
+  user: Actor | null,
+  reason?: string,
+  valueDate?: IsoDate,
+): Promise<PostedJournal> {
+  // One transaction: the compensating journal and the two back-links land together, and the
+  // FOR UPDATE below serialises two users reversing the same journal at once — the second sees
+  // reversed_by_id set and is refused, rather than both posting a reversal.
+  return tx(() => reverseJournalInTx(journalId, user, reason, valueDate));
+}
+
+async function reverseJournalInTx(
   journalId: number,
   user: Actor | null,
   reason?: string,
@@ -266,7 +303,7 @@ export async function reverseJournal(
       'FORBIDDEN',
     );
   }
-  const original = await one<Journal>('SELECT * FROM journal WHERE id = ?', journalId);
+  const original = await one<Journal>('SELECT * FROM journal WHERE id = ? FOR UPDATE', journalId);
   if (!original) throw new PostingError('Journal not found', 'NOT_FOUND');
   if (original.reversed_by_id) throw new PostingError('Journal has already been reversed', 'ALREADY_REVERSED');
   if (original.reverses_id) throw new PostingError('A reversal journal cannot itself be reversed', 'IS_REVERSAL');

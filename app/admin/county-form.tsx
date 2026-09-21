@@ -10,11 +10,12 @@ import type { CountyWithUsage, SubCountyWithUsage } from '@/lib/types';
 
 interface SubCountyRow {
   id: number | '';
+  code: string;
   name: string;
   status: string;
 }
 
-const emptyRow = (): SubCountyRow => ({ id: '', name: '', status: 'ACTIVE' });
+const emptyRow = (): SubCountyRow => ({ id: '', code: '', name: '', status: 'ACTIVE' });
 
 export function CountyFormButton({ county, subCounties, className = 'btn', children }: {
   county?: CountyWithUsage | null;
@@ -28,7 +29,7 @@ export function CountyFormButton({ county, subCounties, className = 'btn', child
   // A brand-new county starts with no sub-counties — only editing an existing
   // one seeds rows, and only the ones it actually has.
   const [rows, setRows] = useState<SubCountyRow[]>(() =>
-    (subCounties || []).map((s) => ({ id: s.id, name: s.name, status: s.status })));
+    (subCounties || []).map((s) => ({ id: s.id, code: s.code ?? '', name: s.name, status: s.status })));
 
   const update = (i: number, patch: Partial<SubCountyRow>) =>
     setRows((cur) => cur.map((r, k) => (k === i ? { ...r, ...patch } : r)));
@@ -49,6 +50,8 @@ export function CountyFormButton({ county, subCounties, className = 'btn', child
           successTitle="County saved"
         >
           <div className="grid g3">
+            <Field name="code" label="County code" defaultValue={c?.code ?? ''} maxLength={3} placeholder="019"
+              hint="The official three-digit code (019 = Nyeri); left blank, the next number is taken" />
             <Field name="name" label="County name" defaultValue={c?.name} required maxLength={60} />
             {c ? (
               <Field name="status" label="Status" type="select" defaultValue={c.status} options={PRODUCT_STATUSES} />
@@ -58,12 +61,16 @@ export function CountyFormButton({ county, subCounties, className = 'btn', child
           <table style={{ marginTop: 'calc(var(--sp)*1.5)' }}>
             <thead>
               <tr>
-                <th>Sub-county</th><th style={{ width: 140 }}>Status</th><th style={{ width: 40 }} />
+                <th style={{ width: 110 }}>Code</th><th>Sub-county</th><th style={{ width: 140 }}>Status</th><th style={{ width: 40 }} />
               </tr>
             </thead>
             <tbody>
               {rows.map((row, i) => (
                 <tr key={i}>
+                  <td>
+                    <input type="text" value={row.code} aria-label="Sub-county code" maxLength={10} placeholder={c?.code ? `${c.code}-…` : 'auto'}
+                      onChange={(e) => update(i, { code: e.target.value })} />
+                  </td>
                   <td>
                     <input type="text" value={row.name} aria-label="Sub-county name" maxLength={60}
                       onChange={(e) => update(i, { name: e.target.value })} />
@@ -81,7 +88,7 @@ export function CountyFormButton({ county, subCounties, className = 'btn', child
                 </tr>
               ))}
               {!rows.length ? (
-                <tr><td colSpan={3} className="tiny">No sub-counties yet.</td></tr>
+                <tr><td colSpan={4} className="tiny">No sub-counties yet.</td></tr>
               ) : null}
             </tbody>
           </table>
@@ -118,7 +125,7 @@ export function CountyRow({ county, subCounties }: {
             onClick={() => setExpanded((v) => !v)}>
             {expanded ? '▾' : '▸'}
           </button>{' '}
-          <b>{county.name}</b>
+          <span className="mono">{county.code ?? '—'}</span> <b>{county.name}</b>
         </td>
         <td className="num">{county.sub_counties}</td>
         <td className="num">{county.members}</td>
@@ -141,11 +148,12 @@ export function CountyRow({ county, subCounties }: {
               {rows.length ? (
                 <table>
                   <thead>
-                    <tr><th>Name</th><th className="num">Members</th><th>Status</th></tr>
+                    <tr><th>Code</th><th>Name</th><th className="num">Members</th><th>Status</th></tr>
                   </thead>
                   <tbody>
                     {rows.map((s) => (
                       <tr key={s.id}>
+                        <td className="mono">{s.code ?? '—'}</td>
                         <td>{s.name}</td>
                         <td className="num">{s.members}</td>
                         <td><Pill status={s.status} /></td>

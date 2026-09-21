@@ -334,7 +334,7 @@ async function PostedDocsTab({ search, view }: { search: string; view?: string }
       `SELECT d.id, d.no, d.posting_date, d.amount, d.order_no, d.vendor_invoice_no,
               v.no AS vendor_no, v.name AS vendor_name
        FROM posted_purchase_document d JOIN vendor v ON v.id = d.vendor_id
-       WHERE d.document_type = @type AND (d.no LIKE @like OR v.no LIKE @like OR v.name LIKE @like)
+       WHERE d.document_type = @type AND (d.no ILIKE @like OR v.no ILIKE @like OR v.name ILIKE @like)
        ORDER BY d.id DESC LIMIT 500`,
       { type: current.type, like: `%${String(search).trim()}%` },
     ),

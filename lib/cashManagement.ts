@@ -22,6 +22,7 @@ import { getJournal, type JournalDetail } from './gl.ts';
 import { resolvePostingDate } from './postingDates.ts';
 import { assertDenominationsBalance, replaceDenominationLines, clearDenominationLines } from './denominations.ts';
 import { tellerSetupForUser, treasurySetupForUser, setupForBankAccount } from './tellerSetup.ts';
+import { assertTillOpen } from './tillClosings.ts';
 import { findMatchingWorkflow, findPendingRoutedTask, pickConditionFields, startWorkflow } from './workflow.ts';
 import { buildFilterClause, type FilterCondition, type FilterFieldDef } from './listFilters.ts';
 import { buildOrderClause, type SortState } from './listSort.ts';
@@ -90,7 +91,7 @@ export const listFosaTransactions = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'ft.no DESC');
   return all<FosaTransactionView>(
     `${SELECT_ROW}
-     WHERE (ft.no LIKE @like OR sb.name LIKE @like OR db.name LIKE @like OR ft.created_by LIKE @like)
+     WHERE (ft.no ILIKE @like OR sb.name ILIKE @like OR db.name ILIKE @like OR ft.created_by ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,
@@ -427,6 +428,8 @@ export async function processFosaTransaction(no: string, user: Actor): Promise<{
     if (!source || !destination) throw new AppError('A bank account on this document no longer exists', 'NOT_FOUND');
 
     const vd = await resolvePostingDate(user);
+    // A till that has been closed for the day (lib/tillClosings.ts) takes no more cash either way.
+    await Promise.all([assertTillOpen(req.source_bank_account_id, vd), assertTillOpen(req.destination_bank_account_id, vd)]);
     const narration = `${POSTING_NARRATION[req.document_type]} — ${no}`;
     const j = await postJournal({
       valueDate: vd, module: 'FOSA', eventType: req.document_type, description: narration, reference: no,

@@ -127,6 +127,7 @@ function LoanForm({ members, products, presetMemberId, onClose }: LoanFormProps)
       submitLabel="Save application"
       successTitle="Application captured"
       successDetail={(l) => `${l.loan_no} saved — send it for approval when you're ready`}
+      redirectTo={(l) => `/loans/view/${l.id}`}
       extraFooter={
         <button type="button" className="btn ghost" disabled={checking}
           onClick={(e) => runAppraisal(e.currentTarget.closest('.modal')?.querySelector('form') ?? null)}>

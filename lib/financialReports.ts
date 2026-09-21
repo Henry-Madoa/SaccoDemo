@@ -15,6 +15,7 @@ import { all, one, run, audit } from './db.ts';
 import { AppError } from './errors.ts';
 import { trialBalance } from './accounting.ts';
 import { matchesTotaling, buildDimensionJoinClause } from './gl.ts';
+import { budgetBalances } from './glBudgets.ts';
 import { applyDateFormula } from './dateFormula.ts';
 import { evalFormula, formulaIdentifiers, isValidFormula } from './expr.ts';
 import { addDaysIso, startOfFiscalYear, endOfFiscalYear, formatDate, today } from './format.ts';
@@ -84,6 +85,9 @@ export interface ColumnLayoutLineInput {
   columnHeader?: string;
   columnType: ColumnLayoutType;
   amountType?: string;
+  /** ENTRIES (actuals) or BUDGET_ENTRIES — the latter needs a budgetName. */
+  ledgerEntryType?: string;
+  budgetName?: string | null;
   formula?: string;
   comparisonDateFormula?: string;
   show?: string;
@@ -102,11 +106,16 @@ export async function saveColumnLayoutLine(input: ColumnLayoutLineInput, user: A
   if (input.columnType === 'FORMULA' && !formula) throw new AppError('A Formula column needs a formula', 'VALIDATION');
   if (formula && !isValidFormula(formula)) throw new AppError('That formula does not parse', 'VALIDATION');
 
+  const ledgerEntryType = input.ledgerEntryType === 'BUDGET_ENTRIES' ? 'BUDGET_ENTRIES' : 'ENTRIES';
+  const budgetName = ledgerEntryType === 'BUDGET_ENTRIES' ? (input.budgetName ?? '').trim() : '';
+  if (ledgerEntryType === 'BUDGET_ENTRIES' && !budgetName) throw new AppError('A Budget Entries column needs a budget name', 'VALIDATION');
   const fields = {
     column_no: columnNo,
     column_header: (input.columnHeader ?? '').trim() || columnNo,
     column_type: input.columnType,
     amount_type: input.amountType ?? 'NET_AMOUNT',
+    ledger_entry_type: ledgerEntryType,
+    budget_name: budgetName || null,
     formula,
     comparison_date_formula: (input.comparisonDateFormula ?? '').trim(),
     show: input.show ?? 'ALWAYS',
@@ -116,9 +125,9 @@ export async function saveColumnLayoutLine(input: ColumnLayoutLineInput, user: A
   if (input.id) {
     await run(
       `UPDATE column_layout SET column_no=?, column_header=?, column_type=?, amount_type=?, formula=?,
-        comparison_date_formula=?, show=?, rounding_factor=? WHERE id = ?`,
+        comparison_date_formula=?, show=?, rounding_factor=?, ledger_entry_type=?, budget_name=? WHERE id = ?`,
       fields.column_no, fields.column_header, fields.column_type, fields.amount_type, fields.formula,
-      fields.comparison_date_formula, fields.show, fields.rounding_factor, input.id,
+      fields.comparison_date_formula, fields.show, fields.rounding_factor, fields.ledger_entry_type, fields.budget_name, input.id,
     );
     await audit(user, 'FIN_REPORT_COLUMN_UPDATE', 'column_layout', input.id, { layout: parent.name, columnNo });
     return { id: input.id };
@@ -126,10 +135,10 @@ export async function saveColumnLayoutLine(input: ColumnLayoutLineInput, user: A
   const lineNo = input.lineNo ?? await nextLineNo('column_layout', 'column_layout_name_id', parent.id);
   const info = await run(
     `INSERT INTO column_layout (column_layout_name_id, line_no, column_no, column_header, column_type,
-       amount_type, formula, comparison_date_formula, show, rounding_factor, created_at, created_by)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+       amount_type, formula, comparison_date_formula, show, rounding_factor, ledger_entry_type, budget_name, created_at, created_by)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     parent.id, lineNo, fields.column_no, fields.column_header, fields.column_type, fields.amount_type,
-    fields.formula, fields.comparison_date_formula, fields.show, fields.rounding_factor,
+    fields.formula, fields.comparison_date_formula, fields.show, fields.rounding_factor, fields.ledger_entry_type, fields.budget_name,
     new Date().toISOString(), user.username,
   );
   await audit(user, 'FIN_REPORT_COLUMN_CREATE', 'column_layout', info.lastInsertRowid, { layout: parent.name, columnNo });
@@ -477,7 +486,7 @@ export async function runFinancialReport(opts: RunFinancialReportOptions): Promi
   // A layout with no columns still renders one plain Net Change column.
   const colLines: ColumnLayout[] = colLinesRaw.length ? colLinesRaw : [{
     id: 0, column_layout_name_id: 0, line_no: 10000, column_no: 'NET', column_header: 'Net Change',
-    column_type: 'NET_CHANGE', ledger_entry_type: 'ENTRIES', amount_type: 'NET_AMOUNT', formula: '',
+    column_type: 'NET_CHANGE', ledger_entry_type: 'ENTRIES', budget_name: null, amount_type: 'NET_AMOUNT', formula: '',
     comparison_date_formula: '', show: 'ALWAYS', rounding_factor: 'NONE', created_at: null, created_by: null,
   }];
 
@@ -517,6 +526,26 @@ export async function runFinancialReport(opts: RunFinancialReportOptions): Promi
     return oppositeSign ? -sum : sum;
   };
 
+  // Budget Entries columns read lib/glBudgets.ts instead of the ledger, memoised the same way.
+  const budgetCache = new Map<string, Map<string, number>>();
+  const budgetFor = async (budgetName: string, win: Window): Promise<Map<string, number>> => {
+    if (!win) return new Map();
+    const key = `${budgetName}|${win.from ?? ''}|${win.to ?? ''}`;
+    const hit = budgetCache.get(key);
+    if (hit) return hit;
+    const map = await budgetBalances(budgetName, win.from ?? null, win.to ?? null);
+    budgetCache.set(key, map);
+    return map;
+  };
+  const budgetAmount = (map: Map<string, number>, totaling: string, oppositeSign: boolean): number => {
+    let sum = 0;
+    for (const a of accounts) {
+      if (a.account_type !== 'POSTING' || !matchesTotaling(a.code, totaling)) continue;
+      sum += map.get(a.code) ?? 0;
+    }
+    return oppositeSign ? -sum : sum;
+  };
+
   // Visible columns (drop "Never"); keep a stable order.
   const columns = [...colLines]
     .sort((a, b) => a.line_no - b.line_no || a.id - b.id)
@@ -537,6 +566,11 @@ export async function runFinancialReport(opts: RunFinancialReportOptions): Promi
       if (rowLine.totaling_type === 'FORMULA' || isCaption(rowLine)) continue;
       const rowType = rowLine.row_type && rowLine.row_type !== 'NET_CHANGE' ? rowLine.row_type : col.column_type;
       const win = windowFor(rowType as ColumnLayoutType, base, fy, col.comparison_date_formula);
+      if (col.ledger_entry_type === 'BUDGET_ENTRIES' && col.budget_name) {
+        const bmap = await budgetFor(col.budget_name, win);
+        grid[ri][ci] = round(budgetAmount(bmap, rowLine.totaling, !!rowLine.show_opposite_sign), col.rounding_factor);
+        continue;
+      }
       const map = await balancesFor(win, rowLine.dimension_1_totaling, rowLine.dimension_2_totaling);
       const amountType = col.amount_type !== 'NET_AMOUNT' ? col.amount_type : rowLine.amount_type;
       grid[ri][ci] = round(

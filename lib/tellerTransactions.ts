@@ -14,6 +14,7 @@ import {
 } from './db.ts';
 import { AppError } from './errors.ts';
 import { postJournal } from './accounting.ts';
+import { lockAccount, applyBalance } from './savings.ts';
 import { getJournal, type JournalDetail } from './gl.ts';
 import { getTransactionChargeByType, calculateTransactionCharges, postTransactionCharges } from './charges.ts';
 import { resolvePostingDate } from './postingDates.ts';
@@ -24,6 +25,7 @@ import { buildFilterClause, type FilterCondition, type FilterFieldDef } from './
 import { buildOrderClause, type SortState } from './listSort.ts';
 import { sendMail } from './mailer.ts';
 import { buildTellerSlipDocument, renderDocument, slipSubject } from './tellerSlip.ts';
+import { assertTillOpen } from './tillClosings.ts';
 import type {
   Actor, Cents, SavingsAccountForDebit, TellerTransaction, TellerTransactionType, TellerTransactionView, IsoDate,
 } from './types.ts';
@@ -95,8 +97,8 @@ export const listTellerTransactions = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'tt.no DESC');
   return all<TellerTransactionView>(
     `${SELECT_ROW}
-     WHERE (tt.no LIKE @like OR m.member_no LIKE @like OR m.first_name LIKE @like OR m.last_name LIKE @like
-        OR sa.account_no LIKE @like)
+     WHERE (tt.no ILIKE @like OR m.member_no ILIKE @like OR m.first_name ILIKE @like OR m.last_name ILIKE @like
+        OR sa.account_no ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,
@@ -359,13 +361,23 @@ export async function postTellerTransaction(no: string, user: Actor): Promise<{ 
     }
     await assertDenominationsBalance('TELLER', no, req.amount);
 
-    const account = await one<{ balance: Cents; account_no: string; gl_control_id: number; status: string; member_id: number }>(
-      `SELECT sa.balance, sa.account_no, sp.gl_control_id, sa.status, sa.member_id
-       FROM savings_account sa JOIN savings_product sp ON sp.id = sa.product_id WHERE sa.id = ?`,
-      req.savings_account_id,
-    );
+    // Locked for the rest of this transaction (lib/savings.ts lockAccount): the funds test below
+    // and both balance writes run against the row as it is now, not as it was when the document
+    // was captured — an approved withdrawal can sit for days while the account keeps moving.
+    const account = await lockAccount(req.savings_account_id);
     if (!account) throw new AppError('Savings account not found', 'NOT_FOUND');
     if (account.status !== 'ACTIVE') throw new AppError(`The account is ${account.status} — posting prohibited`, 'VALIDATION');
+    if (req.transaction_type !== 'CASH_DEPOSIT') {
+      const spendable = account.balance - account.hold_amount - account.min_balance;
+      const needed = Number(req.amount) + Number(req.charge_amount ?? 0);
+      if (needed > spendable) {
+        throw new AppError(
+          `Insufficient available balance at posting. Available ${(Math.max(spendable, 0) / 100).toFixed(2)}, `
+          + `requested ${(needed / 100).toFixed(2)} (incl. charge)`,
+          'INSUFFICIENT_FUNDS',
+        );
+      }
+    }
 
     const till = await one<{ gl_account_id: number; name: string }>(
       'SELECT gl_account_id, name FROM bank_account WHERE id = ?', req.till_bank_account_id,
@@ -375,6 +387,7 @@ export async function postTellerTransaction(no: string, user: Actor): Promise<{ 
     const amount = Number(req.amount);
     const isDeposit = req.transaction_type === 'CASH_DEPOSIT';
     const vd = await resolvePostingDate(user);
+    await assertTillOpen(req.till_bank_account_id, vd);
     const memberName = await one<{ full: string }>(
       "SELECT first_name || ' ' || last_name AS full FROM member WHERE id = ?", req.member_id,
     );
@@ -396,8 +409,7 @@ export async function postTellerTransaction(no: string, user: Actor): Promise<{ 
         ],
     });
 
-    let balance = isDeposit ? account.balance + amount : account.balance - amount;
-    await run('UPDATE savings_account SET balance = ?, last_activity = ?, version = version + 1 WHERE id = ?', balance, vd, req.savings_account_id);
+    let balance = await applyBalance(account, isDeposit ? amount : -amount, { activityDate: vd });
     await run(
       `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id,
          amount, running_balance, channel, description, journal_id, created_by)
@@ -418,8 +430,7 @@ export async function postTellerTransaction(no: string, user: Actor): Promise<{ 
       });
       if (posted) {
         const charged = posted.charges.reduce((sum, c) => sum + c.amount, 0);
-        balance -= charged;
-        await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', balance, vd, req.savings_account_id);
+        balance = await applyBalance(account, -charged, { activityDate: vd });
         await run(
           `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id,
              amount, running_balance, channel, description, journal_id, created_by)
@@ -457,6 +468,7 @@ export async function emailSlip(no: string): Promise<boolean> {
     to: doc.member_email,
     subject: slipSubject(doc),
     html: renderDocument(slip),
+    reference: { type: 'TELLER_TRANSACTION', no },
   });
   await run('UPDATE teller_transaction SET slip_emailed_at = ? WHERE no = ?', new Date().toISOString(), no);
   return true;

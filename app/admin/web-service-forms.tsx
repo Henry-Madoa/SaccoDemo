@@ -110,7 +110,16 @@ export function GenerateKeyButton({ users, className = 'btn', children }: {
             getValue={(u) => String(u.id)} getLabel={(u) => `${u.username} — ${u.full_name}${u.hasKey ? ' (has a key — will be replaced)' : ''}`}
             value={userId} onChange={setUserId} placeholder="Search user…"
             hint="Calls made with the key run with this user's permissions; give integrations their own user" />
-          <Field name="expires_at" label="Expiry date" type="date" hint="Leave blank for a key that never expires" />
+          <div className="grid g2">
+            <Field name="scope" label="Scope" type="select" defaultValue="READ_WRITE"
+              options={[{ value: 'READ_WRITE', label: 'Read and write' }, { value: 'READ_ONLY', label: 'Read only' }]}
+              hint="Read only refuses every create, modify, delete and posting call, whatever the user may do" />
+            <Field name="expires_at" label="Expiry date" type="date" hint="Leave blank for a key that never expires" />
+          </div>
+          <Field name="services" label="Limit to services" placeholder="e.g. Members, MemberBalances"
+            hint="Comma-separated service names the key may call; blank = every published service" />
+          <Field name="rate_limit_per_minute" label="Requests per minute" type="number" min={1} placeholder="unlimited"
+            hint="The key's own throttle, on top of the per-address limits" />
         </FormModal>
       ) : null}
       {issued ? (

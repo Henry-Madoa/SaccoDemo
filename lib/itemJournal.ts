@@ -97,7 +97,7 @@ export const listItemJournalLines = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'ijl.no DESC');
   return all<ItemJournalLineView>(
     `${SELECT_ROW}
-     WHERE (ijl.no LIKE @like OR i.no LIKE @like OR i.description LIKE @like)
+     WHERE (ijl.no ILIKE @like OR i.no ILIKE @like OR i.description ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,

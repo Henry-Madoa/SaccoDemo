@@ -85,7 +85,14 @@ export const PAGES: PageObject[] = [
   { code: 'MEMBER_CHARGING', label: 'Member Charging', route: '/member-chargings' },
   { code: 'CASH_MANAGEMENT', label: 'Branch Cash', route: '/branch-cash' },
   { code: 'TELLER_TRANSACTIONS', label: 'Cash Deposits & Withdrawals', route: '/teller-transactions' },
+  { code: 'TILL_CLOSINGS', label: 'Till Closings (End of Day)', route: '/till-closings' },
+  { code: 'MPESA', label: 'M-Pesa Payments', route: '/mpesa' },
   { code: 'LIENS', label: 'Liens & Holds', route: '/liens' },
+  { code: 'LOAN_REPAYMENTS', label: 'Loan Repayments (from FOSA)', route: '/loan-repayments' },
+  { code: 'LOAN_MORATORIUMS', label: 'Loan Moratoriums', route: '/loan-moratoriums' },
+  { code: 'DEFAULTER_NOTICES', label: 'Demand Notices', route: '/defaulter-notices' },
+  { code: 'LOAN_RECOVERIES', label: 'Loan Recoveries', route: '/loan-recoveries' },
+  { code: 'LOAN_WRITE_OFFS', label: 'Loan Write-offs', route: '/loan-write-offs' },
   { code: 'INTER_ACCOUNT_TRANSFERS', label: 'Inter Account Transfers', route: '/inter-account-transfers' },
   { code: 'BANKERS_CHEQUES', label: 'Bankers Cheques', route: '/bankers-cheques' },
   { code: 'CHEQUE_DEPOSITS', label: 'Cheque Deposits', route: '/cheque-deposits' },
@@ -167,6 +174,7 @@ export const PAGES: PageObject[] = [
   { code: 'VAT_REPORTS', label: 'VAT & Withholding Tax', route: '/finance/vat' },
   { code: 'REPORTS', label: 'Reports', route: '/reports' },
   { code: 'FINANCIAL_REPORTS', label: 'Financial Reports', route: '/finance/financial-reports' },
+  { code: 'GL_BUDGETS', label: 'Budgets', route: '/budgets' },
   { code: 'ADMIN_COMPANY', label: 'Company Information', route: '/admin/company' },
   { code: 'ADMIN_APPEARANCE', label: 'Appearance & Theme', route: '/admin/appearance' },
   { code: 'ADMIN_PRODUCTS_SAVINGS', label: 'Savings Products', route: '/admin/pool/fosa/savings-products' },
@@ -176,6 +184,8 @@ export const PAGES: PageObject[] = [
   { code: 'ADMIN_PRODUCTS_EMPLOYERS', label: 'Employers', route: '/admin/pool/finance/employers' },
   { code: 'ADMIN_PRODUCTS_FD', label: 'Fixed Deposit Types', route: '/admin/pool/credit/fd-types' },
   { code: 'ADMIN_POOL_SECTORS', label: 'Economic Sectors', route: '/admin/pool/credit/sectors' },
+  { code: 'ADMIN_POOL_REGULATORY', label: 'Regulatory Settings', route: '/admin/pool/credit/regulatory' },
+  { code: 'CREDIT_REPORTS', label: 'Credit & Regulatory Reports', route: '/credit-reports' },
   { code: 'ADMIN_POOL_CURRENCIES', label: 'Currencies', route: '/admin/pool/finance/currencies' },
   { code: 'ADMIN_POOL_VAT', label: 'VAT Posting Setup', route: '/admin/pool/finance/vat-posting-setup' },
   { code: 'ADMIN_CHARGES_MASTER', label: 'Charge Codes', route: '/admin/pool/finance/charge-codes' },
@@ -200,6 +210,7 @@ export const PAGES: PageObject[] = [
   { code: 'ADMIN_COMPANIES', label: 'Companies', route: '/admin/company/companies' },
   { code: 'ADMIN_JOB_QUEUE', label: 'System Automation', route: '/admin/pool/general/automation' },
   { code: 'ADMIN_WEB_SERVICES', label: 'Web Services (Integration)', route: '/admin/data/web-services' },
+  { code: 'ADMIN_OUTBOX', label: 'Message Outbox', route: '/admin/data/outbox' },
   { code: 'EMPLOYEES', label: 'Employees', route: '/employees' },
   { code: 'COMPANY_JOBS', label: 'Company Jobs', route: '/company-jobs' },
   { code: 'ORGANOGRAM', label: 'Organogram', route: '/organogram' },
@@ -542,6 +553,33 @@ export const ACTIONS = {
     ],
   },
 
+  // Till Closing — the teller's end of day (lib/tillClosings.ts): cash count against the till's
+  // ledger balance, variance booked to the Sacco Setup shortage/overage accounts, cash handed
+  // to treasury, and the till locked for that date. _POST writes the two journals.
+  TILL_CLOSINGS_READ: { page: 'TILL_CLOSINGS', tables: [['till_closing', 'read'], ['bank_account_ledger_entry', 'read']] },
+  TILL_CLOSINGS_CREATE: {
+    page: 'TILL_CLOSINGS',
+    tables: [
+      ['till_closing', 'insert'], ['till_closing', 'modify'], ['till_closing', 'delete'],
+      ['cash_denomination_line', 'insert'], ['cash_denomination_line', 'modify'], ['cash_denomination_line', 'delete'],
+      ['workflow_task', 'insert'], ['workflow_task', 'modify'],
+    ],
+  },
+  TILL_CLOSINGS_APPROVE: { page: 'TILL_CLOSINGS', tables: [['till_closing', 'modify']] },
+  TILL_CLOSINGS_POST: {
+    page: 'TILL_CLOSINGS',
+    tables: [['till_closing', 'modify'], ['journal', 'insert'], ['journal_line', 'insert'], ['bank_account_ledger_entry', 'insert']],
+  },
+
+  // M-Pesa — paybill receipts and STK payment requests (lib/mpesa). _INITIATE sends a request to
+  // a handset; _ALLOCATE points an unmatched receipt at an account/loan and posts it.
+  MPESA_READ: { page: 'MPESA', tables: [['mpesa_transaction', 'read']] },
+  MPESA_INITIATE: { page: 'MPESA', tables: [['mpesa_transaction', 'insert']] },
+  MPESA_ALLOCATE: {
+    page: 'MPESA',
+    tables: [['mpesa_transaction', 'modify'], ['savings_account', 'modify'], ['loan', 'modify'], ['loan_schedule', 'modify'], ['journal', 'insert'], ['journal_line', 'insert'], ['bank_account_ledger_entry', 'insert'], ['txn', 'insert']],
+  },
+
   // Liens / Holds — a maker-checker instruction to hold or release part of a member's deposit
   // balance (see lib/liens.ts). No G/L: processing just moves savings_account.hold_amount.
   LIENS_READ: { page: 'LIENS', tables: [['member_lien', 'read']] },
@@ -554,6 +592,89 @@ export const ACTIONS = {
   },
   LIENS_APPROVE: { page: 'LIENS', tables: [['member_lien', 'modify']] },
   LIENS_POST: { page: 'LIENS', tables: [['member_lien', 'modify'], ['savings_account', 'modify']] },
+
+  // Loan Repayment — a member pays one or more loans from one deposit account in a single document
+  // (see lib/loanRepayments.ts). No approval: capture, then post.
+  LOAN_REPAYMENTS_READ: { page: 'LOAN_REPAYMENTS', tables: [['loan_repayment', 'read'], ['loan_repayment_line', 'read']] },
+  LOAN_REPAYMENTS_CREATE: {
+    page: 'LOAN_REPAYMENTS',
+    tables: [
+      ['loan_repayment', 'insert'], ['loan_repayment', 'modify'], ['loan_repayment', 'delete'],
+      ['loan_repayment_line', 'insert'], ['loan_repayment_line', 'modify'], ['loan_repayment_line', 'delete'],
+    ],
+  },
+  LOAN_REPAYMENTS_POST: {
+    page: 'LOAN_REPAYMENTS',
+    tables: [
+      ['loan_repayment', 'modify'], ['loan', 'modify'], ['loan_schedule', 'modify'], ['savings_account', 'modify'],
+      ['journal', 'insert'], ['journal_line', 'insert'], ['txn', 'insert'],
+    ],
+  },
+
+  // Loan Moratorium / Restructure — a maker-checker document that replaces the remaining schedule
+  // (see lib/loanMoratoriums.ts). _POST rewrites loan_schedule and the loan's instalment.
+  LOAN_MORATORIUMS_READ: { page: 'LOAN_MORATORIUMS', tables: [['loan_moratorium', 'read'], ['loan_schedule', 'read']] },
+  LOAN_MORATORIUMS_CREATE: {
+    page: 'LOAN_MORATORIUMS',
+    tables: [
+      ['loan_moratorium', 'insert'], ['loan_moratorium', 'modify'], ['loan_moratorium', 'delete'],
+      ['workflow_task', 'insert'], ['workflow_task', 'modify'],
+    ],
+  },
+  LOAN_MORATORIUMS_APPROVE: { page: 'LOAN_MORATORIUMS', tables: [['loan_moratorium', 'modify']] },
+  LOAN_MORATORIUMS_POST: {
+    page: 'LOAN_MORATORIUMS',
+    tables: [['loan_moratorium', 'modify'], ['loan', 'modify'], ['loan_schedule', 'insert'], ['loan_schedule', 'delete'], ['loan_schedule_archive', 'insert']],
+  },
+
+  // Demand (Defaulter) Notices — populate every loan in arrears at a date, then send the 1st/2nd/3rd
+  // notice letters (see lib/defaulterNotices.ts). No G/L.
+  DEFAULTER_NOTICES_READ: { page: 'DEFAULTER_NOTICES', tables: [['defaulter_notice', 'read'], ['defaulter_notice_line', 'read']] },
+  DEFAULTER_NOTICES_CREATE: {
+    page: 'DEFAULTER_NOTICES',
+    tables: [
+      ['defaulter_notice', 'insert'], ['defaulter_notice', 'modify'], ['defaulter_notice', 'delete'],
+      ['defaulter_notice_line', 'insert'], ['defaulter_notice_line', 'modify'], ['defaulter_notice_line', 'delete'],
+    ],
+  },
+  DEFAULTER_NOTICES_SEND: { page: 'DEFAULTER_NOTICES', tables: [['defaulter_notice', 'modify'], ['defaulter_notice_line', 'modify']] },
+
+  // Loan Recovery — a maker-checker document that recovers a defaulted loan from the member's own
+  // deposits and their guarantors (see lib/loanRecoveries.ts). _POST moves deposits, may raise
+  // Guarantor Liability Loans, and settles the defaulted loan.
+  LOAN_RECOVERIES_READ: { page: 'LOAN_RECOVERIES', tables: [['loan_recovery', 'read'], ['loan_recovery_account', 'read'], ['loan_recovery_line', 'read']] },
+  LOAN_RECOVERIES_CREATE: {
+    page: 'LOAN_RECOVERIES',
+    tables: [
+      ['loan_recovery', 'insert'], ['loan_recovery', 'modify'], ['loan_recovery', 'delete'],
+      ['loan_recovery_account', 'insert'], ['loan_recovery_account', 'modify'], ['loan_recovery_account', 'delete'],
+      ['loan_recovery_line', 'insert'], ['loan_recovery_line', 'modify'], ['loan_recovery_line', 'delete'],
+      ['workflow_task', 'insert'], ['workflow_task', 'modify'],
+    ],
+  },
+  LOAN_RECOVERIES_APPROVE: { page: 'LOAN_RECOVERIES', tables: [['loan_recovery', 'modify']] },
+  LOAN_RECOVERIES_POST: {
+    page: 'LOAN_RECOVERIES',
+    tables: [
+      ['loan_recovery', 'modify'], ['loan_recovery_line', 'modify'], ['loan', 'insert'], ['loan', 'modify'],
+      ['loan_schedule', 'insert'], ['loan_schedule', 'modify'], ['savings_account', 'modify'],
+      ['journal', 'insert'], ['journal_line', 'insert'], ['txn', 'insert'],
+    ],
+  },
+
+  // Loan Write-off — a maker-checker document taking an uncollectable loan off the book (see
+  // lib/loanWriteOffs.ts). _POST debits the loan-loss allowance (or the bad-debts expense) against
+  // the product's receivable and marks the loan WRITTEN OFF.
+  LOAN_WRITE_OFFS_READ: { page: 'LOAN_WRITE_OFFS', tables: [['loan_write_off', 'read']] },
+  LOAN_WRITE_OFFS_CREATE: {
+    page: 'LOAN_WRITE_OFFS',
+    tables: [['loan_write_off', 'insert'], ['loan_write_off', 'modify'], ['loan_write_off', 'delete'], ['workflow_task', 'insert'], ['workflow_task', 'modify']],
+  },
+  LOAN_WRITE_OFFS_APPROVE: { page: 'LOAN_WRITE_OFFS', tables: [['loan_write_off', 'modify']] },
+  LOAN_WRITE_OFFS_POST: {
+    page: 'LOAN_WRITE_OFFS',
+    tables: [['loan_write_off', 'modify'], ['loan', 'modify'], ['loan_schedule', 'modify'], ['journal', 'insert'], ['journal_line', 'insert'], ['txn', 'insert']],
+  },
 
   // Inter Account Transfer — a maker-checker cash move between two member deposit accounts (see
   // lib/interAccountTransfer.ts). Only savings_product.allow_transfer products can be the source.
@@ -1124,6 +1245,12 @@ export const ACTIONS = {
   // Financial Reports (Account Schedules) — Business Central Financial Report / Acc. Schedule
   // designer and runner (see lib/financialReports.ts). _READ runs and prints a report from the
   // ledger; _MANAGE edits the row definitions, column layouts and the report pairings.
+  /** G/L budgets (lib/glBudgets.ts) — read for the matrix and Budget vs Actual; manage to type figures. */
+  GL_BUDGETS_READ: { page: 'GL_BUDGETS', tables: [['gl_budget_name', 'read'], ['gl_budget_entry', 'read']] },
+  GL_BUDGETS_MANAGE: {
+    page: 'GL_BUDGETS',
+    tables: [['gl_budget_name', 'insert'], ['gl_budget_name', 'modify'], ['gl_budget_name', 'delete'], ['gl_budget_entry', 'insert'], ['gl_budget_entry', 'modify'], ['gl_budget_entry', 'delete']],
+  },
   FINANCIAL_REPORTS_READ: {
     page: 'FINANCIAL_REPORTS',
     tables: [
@@ -1185,6 +1312,10 @@ export const ACTIONS = {
   },
   EMPLOYERS_MANAGE: { page: 'ADMIN_PRODUCTS_EMPLOYERS', tables: [['employer', 'insert'], ['employer', 'modify']] },
   ADMIN_PRODUCTS_FD_MANAGE: { page: 'ADMIN_PRODUCTS_FD', tables: [['member_fixed_deposit_type', 'insert'], ['member_fixed_deposit_type', 'modify']] },
+  /** Versioned classification bands, provision rates and prudential limits (lib/regulatory.ts). */
+  ADMIN_POOL_REGULATORY_MANAGE: { page: 'ADMIN_POOL_REGULATORY', tables: [['regulatory_config', 'insert'], ['regulatory_config', 'delete']] },
+  /** Delinquency, portfolio, exposure and prudential returns (lib/creditReports.ts). */
+  CREDIT_REPORTS_VIEW: { page: 'CREDIT_REPORTS', tables: [['loan', 'read'], ['regulatory_config', 'read']] },
   /** SASRA Sectorial Lending classification masters (see lib/economicSectors.ts). */
   ADMIN_POOL_SECTORS_MANAGE: {
     page: 'ADMIN_POOL_SECTORS',
@@ -1266,6 +1397,9 @@ export const ACTIONS = {
   // a copy. Switching between companies needs no grant — a copy holds the same users and rights.
   COMPANIES_READ: { page: 'ADMIN_COMPANIES', tables: [['company', 'read']] },
   COMPANIES_MANAGE: { page: 'ADMIN_COMPANIES', tables: [['company', 'insert'], ['company', 'modify'], ['company', 'delete']] },
+  // Message Outbox — every outbound e-mail/SMS and its delivery state (lib/outbox.ts).
+  OUTBOX_READ: { page: 'ADMIN_OUTBOX', tables: [['message_outbox', 'read']] },
+  OUTBOX_MANAGE: { page: 'ADMIN_OUTBOX', tables: [['message_outbox', 'modify'], ['message_outbox', 'delete']] },
   WEB_SERVICES_READ: {
     page: 'ADMIN_WEB_SERVICES',
     tables: [['web_service', 'read'], ['web_service_access_key', 'read'], ['web_service_log', 'read'], ['app_user', 'read']],

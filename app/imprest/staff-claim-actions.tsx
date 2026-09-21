@@ -114,7 +114,7 @@ export function NewStaffClaimButton({ lookups }: { lookups: ImprestLookups }) {
       <button type="button" className="btn" onClick={() => { setLines([emptyLine()]); setOpen(true); }}>New staff claim</button>
       {open ? (
         <FormModal title="New staff claim" wide onClose={() => setOpen(false)} onSubmit={(v) => requestStaffClaim(v, lines)}
-          submitLabel="Save" successTitle="Staff claim captured" successDetail={(d) => `${d.no} saved — send it for approval when ready`}>
+          submitLabel="Save" successTitle="Staff claim captured" successDetail={(d) => `${d.no} saved — send it for approval when ready`} redirectTo={(d) => `/imprest/staff-claims/${d.no}`}>
           <ClaimFields lookups={lookups} lines={lines} setLines={setLines} />
         </FormModal>
       ) : null}

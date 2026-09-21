@@ -157,7 +157,7 @@ export function NewFosaTransactionButton() {
           onSubmit={requestFosaTransaction}
           submitLabel="Save"
           successTitle="Cash movement captured"
-          successDetail={(d) => `${d.no} saved — add the denomination breakdown, then send for approval`}
+          successDetail={(d) => `${d.no} saved — add the denomination breakdown, then send for approval`} redirectTo={(d) => `/branch-cash/view/${d.no}`}
         >
           <FosaFields />
         </FormModal>

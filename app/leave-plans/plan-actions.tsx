@@ -39,7 +39,7 @@ export function NewPlanButton({ employees, self, viewBase = '/leave-plans/view' 
           }}
           submitLabel="Start plan"
           successTitle="Leave plan created"
-          successDetail={(d) => `${d.no} — add planned leave windows next`}
+          successDetail={(d) => `${d.no} — add planned leave windows next`} redirectTo={(d) => `/leave-plans/view/${d.no}`}
         >
           {self ? <LockedEmployee employee={self} hint="The plan is your own." /> : (
             <SearchableSelect id="f_employeeId" name="employeeId" label="Employee" required

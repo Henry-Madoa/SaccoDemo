@@ -17,6 +17,7 @@ import {
   one, all, run, tx, nextSequence, audit,
 } from './db.ts';
 import { postJournal } from './accounting.ts';
+import { applyBalance } from './savings.ts';
 import { today } from './format.ts';
 import { resolvePostingDate } from './postingDates.ts';
 import type {
@@ -25,6 +26,7 @@ import type {
 
 interface DepositAccount {
   id: number;
+  version: number;
   account_no: string;
   balance: Cents;
   hold_amount: Cents;
@@ -35,12 +37,12 @@ interface DepositAccount {
 /** The member's own Non-Withdrawable Deposit account — AL's MemberMgt.GetMemberAccount(MemberNo,
  *  "Non Withdrawable Deposit"). A member holds at most one (see lib/savings.ts's openAccount()
  *  one-account-per-product rule), so the first is always the only one. */
-const getDepositAccount = (memberId: number): Promise<DepositAccount | undefined> =>
+const getDepositAccount = (memberId: number, lock = false): Promise<DepositAccount | undefined> =>
   one<DepositAccount>(
-    `SELECT sa.id, sa.account_no, sa.balance, sa.hold_amount, p.min_balance, p.gl_control_id
+    `SELECT sa.id, sa.version, sa.account_no, sa.balance, sa.hold_amount, p.min_balance, p.gl_control_id
      FROM savings_account sa JOIN savings_product p ON p.id = sa.product_id
      WHERE sa.member_id = ? AND sa.status = 'ACTIVE' AND p.category = 'NON WITHDRAWABLE DEPOSIT'
-     ORDER BY sa.id LIMIT 1`,
+     ORDER BY sa.id LIMIT 1${lock ? ' FOR UPDATE OF sa' : ''}`,
     memberId,
   );
 
@@ -104,7 +106,7 @@ export async function listEntranceFeeRecoveryCandidates(): Promise<EntranceFeeRe
  *  nothing left to post (already fully recovered, or nothing currently available). */
 async function recoverOne(m: CandidateMember, user: Actor): Promise<EntranceFeeRecoveryResult | null> {
   return tx(async () => {
-    const account = await getDepositAccount(m.id);
+    const account = await getDepositAccount(m.id, true); // locked: the amount below is taken from a balance nothing else can move
     if (!account) {
       return {
         member_id: m.id, member_no: m.member_no, posted: 0, activated: false,
@@ -135,8 +137,7 @@ async function recoverOne(m: CandidateMember, user: Actor): Promise<EntranceFeeR
         { account: m.registration_fee_account_id, debit: 0, credit: amount },
       ],
     });
-    const newBalance = account.balance - amount;
-    await run('UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?', newBalance, vd, account.id);
+    const newBalance = await applyBalance(account, -amount, { activityDate: vd });
     await run(
       `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id,
          savings_account_id, amount, running_balance, channel, description, journal_id, created_by)

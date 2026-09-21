@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
 import { setDefaultResultOrder } from 'node:dns';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
@@ -119,7 +120,9 @@ async function assignedCompanyCode(sessionToken: string): Promise<string | null>
   let code: string | null = null;
   try {
     const rows = normalise<{ company_code: string | null }[]>(await db.$queryRawUnsafe(
-      'SELECT u.company_code FROM public.session s JOIN public.app_user u ON u.id = s.user_id WHERE s.token = $1', sessionToken));
+      // The table holds the token's SHA-256 (lib/auth.ts hashSessionToken); this module cannot import auth.ts (cycle).
+      'SELECT u.company_code FROM public.session s JOIN public.app_user u ON u.id = s.user_id WHERE s.token = $1',
+      createHash('sha256').update(sessionToken).digest('hex')));
     code = rows[0]?.company_code ?? null;
   } catch { /* before the migration — nobody is assigned */ }
   if (assignedCache.size > 5000) assignedCache.clear();
@@ -157,7 +160,7 @@ async function client(): Promise<RawClient> {
 
 /* ------------------------------------------------------------- translation */
 
-const NO_IDENTITY = /\binto\s+"?(session|sequence|member_application|member_edit_request|change_log_setup|account_opening_request|account_deactivation_request|account_activation_request|member_activation_request|member_readmission_request|standing_order|member_charging|collateral_application|collateral_register|collateral_release|loan_guarantor_change|member_exit|checkoff_batch|member_fixed_deposit|fosa_transaction|teller_transaction|member_lien|inter_account_transfer|bankers_cheque|cheque_deposit|economic_sector|no_series|no_series_setup|employee_edit_request|employee_contract_change|employee_exit|hr_leave_application|hr_leave_adjustment|hr_leave_recall|hr_leave_plan|share_trading_window|share_floating|imprest_request|imprest_purpose|petty_cash|staff_claim|requisition)"?\b/i;
+const NO_IDENTITY = /\binto\s+"?(session|sequence|member_application|member_edit_request|change_log_setup|account_opening_request|account_deactivation_request|account_activation_request|member_activation_request|member_readmission_request|standing_order|member_charging|collateral_application|collateral_register|collateral_release|loan_guarantor_change|member_exit|checkoff_batch|member_fixed_deposit|fosa_transaction|teller_transaction|member_lien|inter_account_transfer|bankers_cheque|cheque_deposit|economic_sector|no_series|no_series_setup|employee_edit_request|employee_contract_change|employee_exit|hr_leave_application|hr_leave_adjustment|hr_leave_recall|hr_leave_plan|share_trading_window|share_floating|imprest_request|imprest_purpose|petty_cash|staff_claim|requisition|loan_repayment|loan_moratorium|defaulter_notice|loan_recovery|loan_write_off|till_closing)"?\b/i;
 
 /**
  * Rewrite the legacy `?` and `@named` placeholders into PostgreSQL's positional form.

@@ -187,7 +187,7 @@ function NewBatchForm({ employers, salaryChargeCodes, onClose }: {
       }}
       submitLabel="Open batch"
       successTitle="Batch opened"
-      successDetail={(d) => `${d.no} saved — record what each member remitted, then send it for approval`}
+      successDetail={(d) => `${d.no} saved — record what each member remitted, then send it for approval`} redirectTo={(d) => `/checkoff-batches/view/${d.no}`}
     >
       <SearchableSelect id="f_employerId" name="employerId" label="Employer" required
         items={employers} getValue={(e) => String(e.id)} getLabel={(e) => `${e.code} — ${e.name}`}

@@ -162,7 +162,7 @@ export function NewChequeButton({ members, chequeTypes }: {
           onSubmit={requestBankersCheque}
           submitLabel="Save"
           successTitle="Banker’s cheque captured"
-          successDetail={(d) => `${d.no} saved — send it for approval when ready`}
+          successDetail={(d) => `${d.no} saved — send it for approval when ready`} redirectTo={(d) => `/bankers-cheques/view/${d.no}`}
         >
           <ChequeFields members={members} chequeTypes={chequeTypes} />
         </FormModal>

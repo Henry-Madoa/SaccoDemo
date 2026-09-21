@@ -129,7 +129,7 @@ export const listMemberApplications = (
   const orderBy = buildOrderClause(APPLICATION_SORT_COLUMNS, sort, 'a.no DESC');
   return all<MemberApplicationWithDimensions>(
     `${SELECT_APPLICATION}
-     WHERE (a.first_name LIKE @like OR a.last_name LIKE @like OR a.identification_no LIKE @like OR a.no LIKE @like)
+     WHERE (a.first_name ILIKE @like OR a.last_name ILIKE @like OR a.identification_no ILIKE @like OR a.no ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,

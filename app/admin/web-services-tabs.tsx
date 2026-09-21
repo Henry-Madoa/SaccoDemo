@@ -229,7 +229,7 @@ export async function WebServiceKeysTab() {
         <CardHead title="Web Service Access Keys" sub="The password an integration presents with the user's name in HTTP Basic authentication. One active key per user; generating a new one replaces the old." />
         {keys.length ? (
           <TableWrap>
-            <thead><tr><th>User</th><th>Key</th><th>Status</th><th>Expires</th><th>Issued</th><th>Last used</th><th className="num" /></tr></thead>
+            <thead><tr><th>User</th><th>Key</th><th>Scope</th><th>Status</th><th>Expires</th><th>Issued</th><th>Last used</th><th className="num" /></tr></thead>
             <tbody>
               {keys.map((k) => {
                 const expired = !!k.expires_at && new Date(k.expires_at) < new Date();
@@ -237,6 +237,8 @@ export async function WebServiceKeysTab() {
                   <tr key={k.id}>
                     <td><b>{k.username}</b><div className="tiny muted-cell">{k.full_name}{k.user_status !== 'ACTIVE' ? ` · user ${k.user_status.toLowerCase()}` : ''}</div></td>
                     <td className="mono">••••••••{k.key_hint}</td>
+                    <td>{k.scope === 'READ_ONLY' ? 'Read only' : 'Read & write'}
+                      <div className="tiny muted-cell">{k.services ? k.services.split(',').join(', ') : 'all services'}{k.rate_limit_per_minute ? ` · ${k.rate_limit_per_minute}/min` : ''}</div></td>
                     <td><Pill tone={k.revoked_at ? 'bad' : expired ? 'warn' : 'ok'}>{k.revoked_at ? 'Revoked' : expired ? 'Expired' : 'Active'}</Pill></td>
                     <td>{k.expires_at ? k.expires_at.slice(0, 10) : 'Never'}</td>
                     <td>{formatDateTime(k.created_at)}<div className="tiny muted-cell">{k.created_by}</div></td>

@@ -1,13 +1,16 @@
 import 'server-only';
 import { Resend } from 'resend';
+import { enqueueMessage, deliverMessage, registerTransport, TransportNotConfigured } from './outbox.ts';
+import type { OutboxMessage } from './types.ts';
 
 /*
- * Thin mail-sending wrapper around Resend.
+ * E-mail — recorded in the message outbox (lib/outbox.ts), then delivered through Resend.
  *
- * A failed or unconfigured send must never block the workflow action that
- * triggered it — the on-screen notification and the document state change are
- * the things that actually matter. RESEND_API_KEY absent (e.g. a fresh clone
- * before the admin has configured it) just logs instead of sending.
+ * sendMail() never throws and never blocks the workflow action or posting that triggered it:
+ * it writes the outbox row and makes one immediate attempt; a failure is retried by the
+ * OUTBOX_DISPATCH job and, if it keeps failing, parked where an administrator can see it.
+ * RESEND_API_KEY absent (a fresh clone before the admin has configured it) parks the row with
+ * that reason rather than pretending it was sent.
  */
 
 let client: Resend | null | undefined;
@@ -23,19 +26,32 @@ export interface SendMailInput {
   to: string | string[];
   subject: string;
   html: string;
+  /** The document this message is about — shown on the outbox so a failed send can be traced. */
+  reference?: { type: string; no: string } | null;
 }
 
-export async function sendMail({ to, subject, html }: SendMailInput): Promise<void> {
+const fromAddress = (): string => process.env.RESEND_FROM_EMAIL || 'notifications@example.com';
+
+/** The transport: one real send, throwing on failure so the outbox can retry or park it. */
+export async function deliverMail(m: OutboxMessage): Promise<string | null> {
   const resend = getClient();
-  const from = process.env.RESEND_FROM_EMAIL || 'notifications@example.com';
-  if (!resend) {
-    console.log('[mailer] RESEND_API_KEY not set — skipping send:', { to, subject });
-    return;
-  }
+  if (!resend) throw new TransportNotConfigured('RESEND_API_KEY is not set — e-mail is not configured on this server');
+  const to = m.recipient.split(',').map((s) => s.trim()).filter(Boolean);
+  const { data, error } = await resend.emails.send({ from: m.sender || fromAddress(), to, subject: m.subject ?? '', html: m.body });
+  if (error) throw new Error(`${error.name}: ${error.message}`);
+  return data?.id ?? null;
+}
+registerTransport('EMAIL', deliverMail);
+
+export async function sendMail({ to, subject, html, reference = null }: SendMailInput): Promise<void> {
+  const recipient = (Array.isArray(to) ? to : [to]).map((s) => String(s).trim()).filter(Boolean).join(', ');
+  if (!recipient) return;
   try {
-    await resend.emails.send({ from, to, subject, html });
+    const id = await enqueueMessage({ channel: 'EMAIL', recipient, subject, body: html, sender: fromAddress(), reference });
+    const r = await deliverMessage(id);
+    if (!r.ok) console.warn('[mailer] not delivered yet', { id, to: recipient, subject, error: r.error });
   } catch (err) {
-    console.error('[mailer] send failed', err);
+    console.error('[mailer] could not queue', err);
   }
 }
 

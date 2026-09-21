@@ -26,6 +26,7 @@ import {
   one, all, run, tx, nextSequence, hasAnyRow,
 } from './db.ts';
 import { AppError } from './errors.ts';
+import { lockAccount, applyBalance } from './savings.ts';
 import { diffFields, logTableChange } from './changeLog.ts';
 import { getTransactionCharge, calculateTransactionCharges, postTransactionCharges } from './charges.ts';
 import { assertMemberNotDormant } from './memberDormancy.ts';
@@ -103,8 +104,8 @@ export async function listMemberChargings(
   const orderBy = buildOrderClause(MEMBER_CHARGING_SORT_COLUMNS, sort, 'mc.no DESC');
   const rows = await all<MemberChargingWithDimensions>(
     `${SELECT_ROW}
-     WHERE (m.first_name LIKE @like OR m.last_name LIKE @like OR m.member_no LIKE @like
-        OR sa.account_no LIKE @like OR mc.no LIKE @like OR mc.description LIKE @like)
+     WHERE (m.first_name ILIKE @like OR m.last_name ILIKE @like OR m.member_no ILIKE @like
+        OR sa.account_no ILIKE @like OR mc.no ILIKE @like OR mc.description ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,
@@ -322,6 +323,9 @@ export async function postMemberCharging(no: string, user: Actor): Promise<{ jou
     if (!req) throw new AppError('Member charging document not found', 'NOT_FOUND');
     if (req.status !== 'Open') throw new AppError('This document has already been posted', 'VALIDATION');
     await assertMemberNotDormant(req.member_id, 'a charge');
+    // Locked before the funds test in resolveAndValidate(), and for the balance write below.
+    const sourceAccount = await lockAccount(req.source_account_id);
+    if (!sourceAccount) throw new AppError('Source account not found', 'NOT_FOUND');
 
     const { amount } = await resolveAndValidate({
       memberId: req.member_id, sourceAccountId: req.source_account_id,
@@ -330,13 +334,6 @@ export async function postMemberCharging(no: string, user: Actor): Promise<{ jou
     if (amount <= 0) {
       throw new AppError('This Charge Code does not resolve to a chargeable amount — check its configuration', 'VALIDATION');
     }
-
-    const sourceAccount = await one<{ balance: number; account_no: string; gl_control_id: number }>(
-      `SELECT sa.balance, sa.account_no, p.gl_control_id
-       FROM savings_account sa JOIN savings_product p ON p.id = sa.product_id WHERE sa.id = ?`,
-      req.source_account_id,
-    );
-    if (!sourceAccount) throw new AppError('Source account not found', 'NOT_FOUND');
 
     // Posting Date follows the acting user's own Work Date (My Settings) — postJournal() itself
     // then re-validates it against their effective Allow Posting range. created_at below is a
@@ -353,11 +350,7 @@ export async function postMemberCharging(no: string, user: Actor): Promise<{ jou
     }
     const total = posted.charges.reduce((sum, c) => sum + c.amount, 0);
 
-    const newBalance = sourceAccount.balance - total;
-    await run(
-      'UPDATE savings_account SET balance = ?, last_activity = ? WHERE id = ?',
-      newBalance, vd, req.source_account_id,
-    );
+    const newBalance = await applyBalance(sourceAccount, -total, { activityDate: vd });
     await run(
       `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id,
          savings_account_id, amount, running_balance, channel, description, journal_id, created_by)

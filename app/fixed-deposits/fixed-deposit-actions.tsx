@@ -178,7 +178,7 @@ function NewFixedDepositForm({ members, onClose }: {
       onSubmit={requestFixedDeposit}
       submitLabel="Open document"
       successTitle="Fixed deposit opened"
-      successDetail={(d) => `${d.no} saved — send it for approval when you're ready`}
+      successDetail={(d) => `${d.no} saved — send it for approval when you're ready`} redirectTo={(d) => `/fixed-deposits/view/${d.no}`}
     >
       <MemberSelect id="f_memberId" name="memberId" members={members} value={memberId} onChange={setMemberId} required />
 

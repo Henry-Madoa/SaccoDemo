@@ -64,7 +64,12 @@ export async function deleteWebServiceRequest(id: number): Promise<ActionResult<
 export async function generateAccessKeyRequest(values: FormValues): Promise<ActionResult<{ key: string; hint: string }>> {
   return actionResult(async () => {
     const user = await requireAction('WEB_SERVICES_MANAGE');
-    const res = await generateAccessKey(Number(values.user_id), values.expires_at ? String(values.expires_at) : null, user);
+    const res = await generateAccessKey(Number(values.user_id), {
+      expiresAt: values.expires_at ? String(values.expires_at) : null,
+      scope: values.scope === 'READ_ONLY' ? 'READ_ONLY' : 'READ_WRITE',
+      services: String(values.services || '').split(/[,\s]+/).filter(Boolean),
+      ratePerMinute: values.rate_limit_per_minute ? Number(values.rate_limit_per_minute) : null,
+    }, user);
     revalidate();
     return res;
   });

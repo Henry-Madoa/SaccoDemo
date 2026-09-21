@@ -76,7 +76,7 @@ export const listEmployeeEditRequests = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'e.no DESC');
   return all<EmployeeEditRequestView>(
     `${SELECT_EDIT}
-     WHERE (e.no LIKE @like OR emp.employee_no LIKE @like OR emp.first_name LIKE @like OR emp.last_name LIKE @like)
+     WHERE (e.no ILIKE @like OR emp.employee_no ILIKE @like OR emp.first_name ILIKE @like OR emp.last_name ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${employeeId ? 'AND e.employee_id = @employeeId' : ''}
        ${clause}

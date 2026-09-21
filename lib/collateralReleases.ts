@@ -77,8 +77,8 @@ export const listCollateralReleases = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'l.no DESC');
   return all<CollateralReleaseWithDetails>(
     `${SELECT_RELEASE}
-     WHERE (l.no LIKE @like OR l.collateral_no LIKE @like OR m.member_no LIKE @like
-            OR m.first_name LIKE @like OR m.last_name LIKE @like)
+     WHERE (l.no ILIKE @like OR l.collateral_no ILIKE @like OR m.member_no ILIKE @like
+            OR m.first_name ILIKE @like OR m.last_name ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,
@@ -149,7 +149,7 @@ export async function createCollateralRelease(
   return { no };
 }
 
-export interface UpdateCollateralReleaseInput extends Partial<CreateCollateralReleaseInput> {}
+export type UpdateCollateralReleaseInput = Partial<CreateCollateralReleaseInput>;
 
 export async function updateCollateralRelease(
   no: string, body: UpdateCollateralReleaseInput, user: Actor,

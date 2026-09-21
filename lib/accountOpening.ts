@@ -89,7 +89,7 @@ export const listAccountOpeningRequests = (
   const orderBy = buildOrderClause(ACCOUNT_OPENING_SORT_COLUMNS, sort, 'a.no DESC');
   return all<AccountOpeningRequestWithDimensions>(
     `${SELECT_REQUEST}
-     WHERE (m.first_name LIKE @like OR m.last_name LIKE @like OR m.member_no LIKE @like OR a.no LIKE @like)
+     WHERE (m.first_name ILIKE @like OR m.last_name ILIKE @like OR m.member_no ILIKE @like OR a.no ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,

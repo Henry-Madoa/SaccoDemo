@@ -151,7 +151,7 @@ export const listEmployees = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'e.employee_no DESC');
   return all<EmployeeRow>(
     `${SELECT_EMPLOYEE}
-     WHERE (e.employee_no LIKE @like OR e.first_name LIKE @like OR e.last_name LIKE @like OR e.national_id LIKE @like)
+     WHERE (e.employee_no ILIKE @like OR e.first_name ILIKE @like OR e.last_name ILIKE @like OR e.national_id ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,

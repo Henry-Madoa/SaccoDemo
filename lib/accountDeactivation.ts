@@ -76,8 +76,8 @@ export const listAccountDeactivationRequests = (
   const orderBy = buildOrderClause(ACCOUNT_DEACTIVATION_SORT_COLUMNS, sort, 'd.no DESC');
   return all<AccountDeactivationRequestWithDimensions>(
     `${SELECT_REQUEST}
-     WHERE (m.first_name LIKE @like OR m.last_name LIKE @like OR m.member_no LIKE @like
-        OR sa.account_no LIKE @like OR d.no LIKE @like)
+     WHERE (m.first_name ILIKE @like OR m.last_name ILIKE @like OR m.member_no ILIKE @like
+        OR sa.account_no ILIKE @like OR d.no ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,

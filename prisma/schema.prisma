@@ -48,6 +48,18 @@ model app_user {
   /// one of the `user_profile` rows below; null falls back to the default (Super) profile. Grants
   /// no permissions — purely which dashboard `/dashboard` renders. See lib/profiles.ts.
   active_profile_id          Int?
+  /// Sign-in lockout (lib/auth.ts): consecutive failures, and the moment the lock lifts.
+  failed_logins              Int                          @default(0)
+  locked_until               String?
+  /// Forces a password change at the next sign-in — set by an administrator reset or a first boot.
+  must_change_password       Boolean                      @default(false)
+  password_changed_at        String?
+  /// Two-factor sign-in (lib/totp.ts): encrypted secret, on/off, hashed single-use recovery codes, last accepted step.
+  totp_secret                String?
+  totp_enabled               Boolean                      @default(false)
+  totp_enrolled_at           String?
+  totp_recovery_codes        String?
+  totp_last_step             BigInt?
   role                       role                         @relation(fields: [role_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   active_profile             profile?                     @relation("app_user_active_profile", fields: [active_profile_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
   session                    session[]
@@ -326,6 +338,8 @@ model change_log_entry {
 
 model county {
   id                     Int                      @id @default(autoincrement())
+  /// Kenya's official three-digit county code (001 Mombasa … 019 Nyeri … 047 Nairobi).
+  code                   String?                  @unique(map: "ux_county_code")
   name                   String                   @unique
   status                 String                   @default("ACTIVE")
   sub_county             sub_county[]
@@ -347,6 +361,7 @@ model global_dimension_1_value {
   journal             journal[]
   journal_line        journal_line[]
   fixed_asset         fixed_asset[]
+  gl_budget_entry     gl_budget_entry[]
 }
 
 model global_dimension_2_value {
@@ -360,11 +375,14 @@ model global_dimension_2_value {
   journal             journal[]
   journal_line        journal_line[]
   fixed_asset         fixed_asset[]
+  gl_budget_entry     gl_budget_entry[]
 }
 
 model sub_county {
   id                  Int                   @id @default(autoincrement())
   county_id           Int
+  /// <county code>-<nn>, e.g. 019-03.
+  code                String?               @unique(map: "ux_sub_county_code")
   name                String
   status              String                @default("ACTIVE")
   county              county                @relation(fields: [county_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -385,6 +403,8 @@ model gl_account {
   is_postable                                                    Int                         @default(1)
   account_type                                                   String                      @default("POSTING")
   totaling                                                       String?
+  /// What the account counts as in the prudential returns (lib/regulatory.ts); NULL = derived.
+  prudential_class                                               String?
   /// Depth in the Begin-Total / End-Total bracketing, set by Indent Chart of Accounts.
   indentation                                                    Int                         @default(0)
   balance                                                        BigInt                      @default(0)
@@ -420,6 +440,13 @@ model gl_account {
   share_trading_window_clearing                                  share_trading_window[]      @relation("stw_clearing")
   share_trading_window_holding                                   share_trading_window[]      @relation("stw_holding")
   organisation_imprest_control                                   organisation[]              @relation("org_imprest_control")
+  organisation_loan_impairment_expense                           organisation[] @relation("org_loan_impairment_expense")
+  organisation_loan_loss_allowance                               organisation[] @relation("org_loan_loss_allowance")
+  organisation_loan_write_off                                    organisation[] @relation("org_loan_write_off")
+  organisation_bad_debt_recovery                                 organisation[] @relation("org_bad_debt_recovery")
+  organisation_till_shortage                                     organisation[] @relation("org_till_shortage")
+  organisation_till_overage                                      organisation[] @relation("org_till_overage")
+  gl_budget_entry                                                gl_budget_entry[]
   imprest_request_line                                           imprest_request_line[]
   petty_cash_line                                                petty_cash_line[]
   staff_claim_line                                               staff_claim_line[]
@@ -499,6 +526,8 @@ model transaction_charge {
   cheque_deposit_clearing    cheque_deposit[]             @relation("cd_clearing_charge")
   receipt_line               receipt_line[]
   cash_management_setup_loan_repayment cash_management_setup[] @relation("cms_loan_repayment_charge")
+  organisation_loan_repayment_charge   organisation[]          @relation("org_loan_repayment_charge")
+  loan_repayment_line                  loan_repayment_line[]
 
   @@index([transaction_type], map: "ix_tc_type")
 }
@@ -613,6 +642,14 @@ model journal {
   fosa_transaction                              fosa_transaction[]
   teller_transaction                            teller_transaction[]
   employee_ledger_entry                         employee_ledger_entry[]
+  loan_repayment_line_journal                   loan_repayment_line[]        @relation("lrl_journal")
+  loan_repayment_line_charge_journal            loan_repayment_line[]        @relation("lrl_charge_journal")
+  loan_recovery                                 loan_recovery[]
+  loan_write_off                                loan_write_off[]
+  loan_provision_run                            loan_provision_run[]
+  mpesa_transaction                             mpesa_transaction[]
+  till_closing_variance                         till_closing[]               @relation("tc_variance_journal")
+  till_closing_handover                         till_closing[]               @relation("tc_handover_journal")
 
   @@index([value_date], map: "ix_journal_date")
   @@index([global_dimension_1_id], map: "ix_journal_gd1")
@@ -684,6 +721,9 @@ model bank_account {
   standing_order               standing_order[]
   teller_setup                 teller_setup[]
   teller_transaction           teller_transaction[]
+  till_closing_till            till_closing[]              @relation("tc_till")
+  till_closing_treasury        till_closing[]              @relation("tc_treasury")
+  organisation_mpesa           organisation[]              @relation("org_mpesa_bank")
   fosa_transaction_source      fosa_transaction[]          @relation("ft_source")
   fosa_transaction_destination fosa_transaction[]          @relation("ft_destination")
   receipt_header               receipt_header[]
@@ -800,6 +840,29 @@ model loan {
   recovery_mode              String                       @default("DIRECT")
   created_by                 String?
   version                    Int                          @default(0)
+  /// Set by a posted Loan Moratorium (lib/loanMoratoriums.ts) — AL Tab52204014 "Moratorium Start/End Date".
+  moratorium_start_date      String?
+  moratorium_end_date        String?
+  /// The instalment after the latest posted moratorium/restructure — AL "New Monthly Installment".
+  new_installment            BigInt?
+  restructured               Boolean                      @default(false)
+  /// A Guarantor Liability Loan: the defaulted loan it was raised to recover (lib/loanRecoveries.ts).
+  recovered_from_loan_id     Int?
+  /// Set by a posted Loan Write-off (lib/loanWriteOffs.ts); recoveries afterwards accumulate below.
+  written_off_date           String?
+  written_off_amount         BigInt                       @default(0)
+  recovered_after_write_off  BigInt                       @default(0)
+  loan_penalty               loan_penalty[]
+  loan_write_off             loan_write_off[]
+  mpesa_transaction          mpesa_transaction[]
+  recovered_from_loan        loan?                        @relation("loan_recovered_from", fields: [recovered_from_loan_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  liability_loans            loan[]                       @relation("loan_recovered_from")
+  loan_schedule_archive      loan_schedule_archive[]
+  loan_repayment_line        loan_repayment_line[]
+  loan_moratorium            loan_moratorium[]
+  defaulter_notice_line      defaulter_notice_line[]
+  loan_recovery              loan_recovery[]
+  loan_recovery_line_created loan_recovery_line[]         @relation("recovery_line_created_loan")
   savings_account            savings_account?             @relation(fields: [disburse_to_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   member                     member                       @relation(fields: [member_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   loan_product               loan_product                 @relation(fields: [product_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -906,6 +969,8 @@ model loan_product {
   gl_account_loan_product_gl_penalty_income_idTogl_account  gl_account?           @relation("loan_product_gl_penalty_income_idTogl_account", fields: [gl_penalty_income_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   gl_account_loan_product_gl_receivable_idTogl_account      gl_account?           @relation("loan_product_gl_receivable_idTogl_account", fields: [gl_receivable_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   loan_product_charge                                       loan_product_charge[]
+  organisation_defaulter_loan_product                       organisation[]        @relation("org_defaulter_loan_product")
+  loan_recovery_line                                        loan_recovery_line[]
 }
 
 /**
@@ -971,6 +1036,7 @@ model loan_schedule {
   interest_paid   BigInt @default(0)
   status          String @default("DUE")
   loan            loan   @relation(fields: [loan_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  loan_penalty    loan_penalty[]
 
   @@index([loan_id, installment_no], map: "ix_ls_loan")
 }
@@ -1584,6 +1650,13 @@ model member {
   teller_transaction                 teller_transaction[]
   member_lien                        member_lien[]
   inter_account_transfer_source      inter_account_transfer[]            @relation("iat_source_member")
+  loan_repayment                     loan_repayment[]
+  loan_moratorium                    loan_moratorium[]
+  defaulter_notice_line              defaulter_notice_line[]
+  loan_recovery                      loan_recovery[]
+  loan_recovery_line                 loan_recovery_line[]
+  loan_write_off                     loan_write_off[]
+  mpesa_transaction                  mpesa_transaction[]
   inter_account_transfer_destination inter_account_transfer[]            @relation("iat_destination_member")
   share_floating                     share_floating[]
   share_bid                          share_bid[]
@@ -1685,6 +1758,34 @@ model organisation {
   /// Date formula from issue to the surrender due date.
   imprest_surrender_period         String              @default("14D")
   imprest_control_account          gl_account?         @relation("org_imprest_control", fields: [imprest_control_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  /// AL General Ledger Setup "Loan Repayment Charge" — the Transaction Charge every Loan Repayment line carries.
+  loan_repayment_charge_id         Int?
+  /// AL General Ledger Setup "Defaulter Loan Product" — the product a Guarantor Liability Loan is raised on.
+  defaulter_loan_product_id        Int?
+  /// AL General Ledger Setup "Credit Department Email" — copied on every defaulter notice sent.
+  credit_department_email          String?
+  /// Company Information "Signature" — the CEO's signature image (Cloudinary public id) a demand notice is signed with.
+  ceo_signature                    String?
+  ceo_name                         String?
+  /// Provisioning and write-off accounts (lib/loanProvisioning.ts, lib/loanWriteOffs.ts).
+  loan_impairment_expense_account_id Int?
+  loan_loss_allowance_account_id   Int?
+  loan_write_off_account_id        Int?
+  bad_debt_recovery_account_id     Int?
+  /// Teller end-of-day: where a till shortage (DR) or overage (CR) is booked (lib/tillClosings.ts).
+  till_shortage_account_id         Int?
+  till_overage_account_id          Int?
+  /// The bank account holding the M-Pesa paybill float (lib/mpesa) — debited by every receipt.
+  mpesa_bank_account_id            Int?
+  mpesa_bank_account               bank_account?       @relation("org_mpesa_bank", fields: [mpesa_bank_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  till_shortage_account            gl_account?         @relation("org_till_shortage", fields: [till_shortage_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  till_overage_account             gl_account?         @relation("org_till_overage", fields: [till_overage_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  loan_impairment_expense_account  gl_account?         @relation("org_loan_impairment_expense", fields: [loan_impairment_expense_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  loan_loss_allowance_account      gl_account?         @relation("org_loan_loss_allowance", fields: [loan_loss_allowance_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  loan_write_off_account           gl_account?         @relation("org_loan_write_off", fields: [loan_write_off_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  bad_debt_recovery_account        gl_account?         @relation("org_bad_debt_recovery", fields: [bad_debt_recovery_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  loan_repayment_charge            transaction_charge? @relation("org_loan_repayment_charge", fields: [loan_repayment_charge_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  defaulter_loan_product           loan_product?       @relation("org_defaulter_loan_product", fields: [defaulter_loan_product_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   updated_at                       String?
   updated_by                       String?
 }
@@ -1694,6 +1795,8 @@ model role {
   name                String                @unique
   description         String?
   is_system           Int                   @default(0)
+  /// Holders must sign in with an authenticator code (lib/totp.ts).
+  require_two_factor  Boolean               @default(false)
   app_user            app_user[]
   permission_set_line permission_set_line[]
   user_permission_set user_permission_set[]
@@ -1796,8 +1899,11 @@ model savings_account {
   member_fixed_deposit_source        member_fixed_deposit[]         @relation("mfd_source_account")
   member_fixed_deposit_fd_account    member_fixed_deposit[]         @relation("mfd_fd_account")
   teller_transaction                 teller_transaction[]
+  mpesa_transaction                  mpesa_transaction[]
   member_lien                        member_lien[]
   inter_account_transfer_source      inter_account_transfer[]       @relation("iat_source_account")
+  loan_repayment                     loan_repayment[]
+  loan_recovery_account              loan_recovery_account[]
   inter_account_transfer_destination inter_account_transfer[]       @relation("iat_destination_account")
   share_floating_share               share_floating[]               @relation("sfl_share_account")
   share_floating_proceeds            share_floating[]               @relation("sfl_proceeds_account")
@@ -2262,11 +2368,19 @@ model no_series_setup {
 }
 
 model session {
-  token      String   @id
-  user_id    Int
-  created_at String?
-  expires_at String?
-  app_user   app_user @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  /// SHA-256 of the cookie's token — never the token itself.
+  token        String   @id
+  user_id      Int
+  created_at   String?
+  expires_at   String?
+  /// Refreshed on use; a session idle longer than SESSION_IDLE_MINUTES is refused.
+  last_seen_at String?
+  ip           String?
+  user_agent   String?
+  app_user     app_user @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([user_id], map: "ix_session_user")
+  @@index([expires_at], map: "ix_session_expires")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -2880,6 +2994,10 @@ model job_queue_entry {
   created_by          String?
   updated_at          String?
   updated_by          String?
+  /// A run lease: the instance that took the entry and when its claim lapses, so two application
+  /// instances polling the same table cannot both run it.
+  locked_by           String?
+  locked_until        String?
 
   @@index([status], map: "ix_jqe_status")
 }
@@ -5393,8 +5511,9 @@ model column_layout {
   column_header           String             @default("")
   /// NET_CHANGE | BALANCE_AT_DATE | BEGINNING_BALANCE | YEAR_TO_DATE | ENTIRE_FISCAL_YEAR | FORMULA
   column_type             String             @default("NET_CHANGE")
-  /// ENTRIES (BUDGET_ENTRIES reserved — no G/L budgets yet)
+  /// ENTRIES | BUDGET_ENTRIES (read the budget named in budget_name — lib/glBudgets.ts)
   ledger_entry_type       String             @default("ENTRIES")
+  budget_name             String?
   /// NET_AMOUNT | DEBIT_AMOUNT | CREDIT_AMOUNT
   amount_type             String             @default("NET_AMOUNT")
   formula                 String             @default("")
@@ -6449,4 +6568,424 @@ model dividend_withdrawn_member {
   maturity_date String?
 
   @@unique([dividend_id, member_id])
+}
+
+/// Loan Repayment (AL Tab52204116) — one member, one source deposit account, a line per loan.
+model loan_repayment {
+  no                 String                @id
+  member_id          Int
+  savings_account_id Int
+  posting_date       String
+  available_balance  BigInt                @default(0)
+  description        String?
+  posted             Boolean               @default(false)
+  posted_at          String?
+  posted_by          String?
+  created_at         String?
+  created_by         String?
+  member             member                @relation(fields: [member_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  savings_account    savings_account       @relation(fields: [savings_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  lines              loan_repayment_line[]
+
+  @@index([member_id], map: "ix_loan_repayment_member")
+  @@index([posted], map: "ix_loan_repayment_posted")
+}
+
+/// Loan Repayment Lines (AL Tab52204117).
+model loan_repayment_line {
+  id                Int                 @id @default(autoincrement())
+  repayment_no      String
+  loan_id           Int
+  penalty_balance   BigInt              @default(0)
+  interest_balance  BigInt              @default(0)
+  principal_balance BigInt              @default(0)
+  loan_balance      BigInt              @default(0)
+  payment_amount    BigInt              @default(0)
+  charge_id         Int?
+  charge_amount     BigInt              @default(0)
+  journal_id        Int?
+  charge_journal_id Int?
+  repayment         loan_repayment      @relation(fields: [repayment_no], references: [no], onDelete: Cascade, onUpdate: NoAction)
+  loan              loan                @relation(fields: [loan_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  charge            transaction_charge? @relation(fields: [charge_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  journal           journal?            @relation("lrl_journal", fields: [journal_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  charge_journal    journal?            @relation("lrl_charge_journal", fields: [charge_journal_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([repayment_no, loan_id])
+  @@index([loan_id], map: "ix_loan_repayment_line_loan")
+}
+
+/// Loan Moratorium / Restructure (AL Tab52204142, Enum52204031).
+model loan_moratorium {
+  no                        String  @id
+  member_id                 Int
+  loan_id                   Int
+  /// 'RESTRUCTURE' | 'PRINCIPAL' | 'INTEREST' | 'FULL'
+  type                      String  @default("RESTRUCTURE")
+  current_principal_balance BigInt  @default(0)
+  monthly_installment       BigInt  @default(0)
+  repayment_period          Int     @default(0)
+  loan_repayment_end_date   String?
+  moratorium_date           String?
+  moratorium_period         Int     @default(0)
+  moratorium_start_date     String?
+  moratorium_end_date       String?
+  remaining_installments    Int     @default(0)
+  restructure_date          String?
+  repayment_start_date      String?
+  installments              Int     @default(0)
+  repayment_end_date        String?
+  new_monthly_installment   BigInt  @default(0)
+  reason                    String?
+  status                    String  @default("Open")
+  decision_reason           String?
+  posted                    Boolean @default(false)
+  posted_at                 String?
+  posted_by                 String?
+  created_at                String?
+  created_by                String?
+  member                    member  @relation(fields: [member_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  loan                      loan    @relation(fields: [loan_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([member_id, loan_id], map: "ix_loan_moratorium_member_loan")
+  @@index([status], map: "ix_loan_moratorium_status")
+}
+
+/// The schedule a posted moratorium/restructure replaced — AL's "<Loan No>_V<n>" rows.
+model loan_schedule_archive {
+  id              Int    @id @default(autoincrement())
+  loan_id         Int
+  moratorium_no   String
+  version         Int    @default(1)
+  installment_no  Int
+  due_date        String
+  opening_balance BigInt @default(0)
+  principal_due   BigInt @default(0)
+  interest_due    BigInt @default(0)
+  principal_paid  BigInt @default(0)
+  interest_paid   BigInt @default(0)
+  status          String @default("DUE")
+  archived_at     String
+  loan            loan   @relation(fields: [loan_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([loan_id, version, installment_no], map: "ix_lsa_loan")
+}
+
+/// Defaulter (Demand) Notice run (AL Tab52204032).
+model defaulter_notice {
+  no                    String                  @id
+  notice_date           String
+  processed             Boolean                 @default(false)
+  first_notice_sent_at  String?
+  second_notice_sent_at String?
+  third_notice_sent_at  String?
+  created_at            String?
+  created_by            String?
+  lines                 defaulter_notice_line[]
+}
+
+/// Defaulter Notice Lines (AL Tab52204033) — one per loan in arrears at the notice date.
+model defaulter_notice_line {
+  id                     Int              @id @default(autoincrement())
+  notice_no              String
+  loan_id                Int
+  member_id              Int
+  total_arrears          BigInt           @default(0)
+  loan_balance           BigInt           @default(0)
+  defaulted_days         Int              @default(0)
+  defaulted_installments Int              @default(0)
+  /// '1ST' | '2ND' | '3RD'
+  notice_type            String
+  email                  String?
+  self_guarantee         Boolean          @default(false)
+  skip                   Boolean          @default(false)
+  skip_reason            String?
+  notified               Boolean          @default(false)
+  notified_at            String?
+  notified_to            String?
+  notice                 defaulter_notice @relation(fields: [notice_no], references: [no], onDelete: Cascade, onUpdate: NoAction)
+  loan                   loan             @relation(fields: [loan_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  member                 member           @relation(fields: [member_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([notice_no, loan_id])
+  @@index([loan_id], map: "ix_dnl_loan")
+  @@index([member_id], map: "ix_dnl_member")
+}
+
+/// Loan Recovery (AL Tab52204057) — recover a defaulted loan from the member's deposits and guarantors.
+model loan_recovery {
+  no                String                  @id
+  member_id         Int
+  loan_id           Int
+  posting_date      String
+  loan_balance      BigInt                  @default(0)
+  accrued_interest  BigInt                  @default(0)
+  total_recoverable BigInt                  @default(0)
+  member_deposits   BigInt                  @default(0)
+  reason            String?
+  status            String                  @default("Open")
+  decision_reason   String?
+  processed         Boolean                 @default(false)
+  processed_at      String?
+  processed_by      String?
+  journal_id        Int?
+  recovered_amount  BigInt                  @default(0)
+  created_at        String?
+  created_by        String?
+  member            member                  @relation(fields: [member_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  loan              loan                    @relation(fields: [loan_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  journal           journal?                @relation(fields: [journal_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  accounts          loan_recovery_account[]
+  lines             loan_recovery_line[]
+
+  @@index([member_id, loan_id], map: "ix_loan_recovery_member_loan")
+  @@index([status], map: "ix_loan_recovery_status")
+}
+
+/// The defaulter's own deposit accounts drawn on (AL Tab52204105 "Loan Recovey Accounts").
+model loan_recovery_account {
+  id                 Int             @id @default(autoincrement())
+  recovery_no        String
+  savings_account_id Int
+  current_balance    BigInt          @default(0)
+  recovery_amount    BigInt          @default(0)
+  recovery           loan_recovery   @relation(fields: [recovery_no], references: [no], onDelete: Cascade, onUpdate: NoAction)
+  savings_account    savings_account @relation(fields: [savings_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([recovery_no, savings_account_id])
+}
+
+/// The guarantors it falls on (AL Tab52204086 "Loan Recovery Lines").
+model loan_recovery_line {
+  id                    Int           @id @default(autoincrement())
+  recovery_no           String
+  member_id             Int
+  member_deposits       BigInt        @default(0)
+  outstanding_guarantee BigInt        @default(0)
+  /// 'DEPOSITS' | 'GUARANTOR_LIABILITY_LOAN'
+  recovery_type         String        @default("GUARANTOR_LIABILITY_LOAN")
+  recovery_amount       BigInt        @default(0)
+  product_id            Int?
+  savings_account_id    Int?
+  created_loan_id       Int?
+  recovery              loan_recovery @relation(fields: [recovery_no], references: [no], onDelete: Cascade, onUpdate: NoAction)
+  member                member        @relation(fields: [member_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  product               loan_product? @relation(fields: [product_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  created_loan          loan?         @relation("recovery_line_created_loan", fields: [created_loan_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([recovery_no, member_id])
+}
+
+/// A monthly penalty charged on an overdue instalment (lib/loanPenalties.ts). No G/L: collected through the repayment waterfall.
+model loan_penalty {
+  id            Int           @id @default(autoincrement())
+  loan_id       Int
+  schedule_id   Int
+  /// Calendar month charged, 'YYYY-MM'.
+  period        String
+  base_amount   BigInt        @default(0)
+  rate          Float         @default(0)
+  amount        BigInt        @default(0)
+  charged_at    String
+  charged_by    String?
+  waived_at     String?
+  waived_by     String?
+  waive_reason  String?
+  waived_amount BigInt        @default(0)
+  loan          loan          @relation(fields: [loan_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  schedule      loan_schedule @relation(fields: [schedule_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([schedule_id, period])
+  @@index([loan_id], map: "ix_loan_penalty_loan")
+}
+
+/// Loan Write-off — a maker-checker document taking a loan off the book (lib/loanWriteOffs.ts).
+model loan_write_off {
+  no              String   @id
+  member_id       Int
+  loan_id         Int
+  posting_date    String
+  principal       BigInt   @default(0)
+  interest        BigInt   @default(0)
+  penalty         BigInt   @default(0)
+  reason          String?
+  status          String   @default("Open")
+  decision_reason String?
+  posted          Boolean  @default(false)
+  posted_at       String?
+  posted_by       String?
+  journal_id      Int?
+  created_at      String?
+  created_by      String?
+  member          member   @relation(fields: [member_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  loan            loan     @relation(fields: [loan_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  journal         journal? @relation(fields: [journal_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([loan_id], map: "ix_loan_write_off_loan")
+  @@index([status], map: "ix_loan_write_off_status")
+}
+
+/// Teller end-of-day: one cash count per till per day, its variance and the handover to treasury (lib/tillClosings.ts).
+model till_closing {
+  no                       String        @id
+  closing_date             String
+  till_bank_account_id     Int
+  teller_username          String
+  treasury_bank_account_id Int?
+  opening_balance          BigInt        @default(0)
+  cash_in                  BigInt        @default(0)
+  cash_out                 BigInt        @default(0)
+  system_balance           BigInt        @default(0)
+  counted_amount           BigInt        @default(0)
+  variance                 BigInt        @default(0)
+  variance_reason          String?
+  return_to_treasury       Boolean       @default(true)
+  returned_amount          BigInt        @default(0)
+  status                   String        @default("Open")
+  decision_reason          String?
+  posted                   Boolean       @default(false)
+  posted_at                String?
+  posted_by                String?
+  variance_journal_id      Int?
+  handover_journal_id      Int?
+  created_at               String?
+  created_by               String?
+  till                     bank_account  @relation("tc_till", fields: [till_bank_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  treasury                 bank_account? @relation("tc_treasury", fields: [treasury_bank_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  variance_journal         journal?      @relation("tc_variance_journal", fields: [variance_journal_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  handover_journal         journal?      @relation("tc_handover_journal", fields: [handover_journal_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([till_bank_account_id, closing_date], map: "ix_till_closing_till_date")
+  @@index([status], map: "ix_till_closing_status")
+}
+
+/// Outbound e-mail/SMS, recorded before delivery and dispatched with retries (lib/outbox.ts).
+model message_outbox {
+  id              Int     @id @default(autoincrement())
+  channel         String
+  recipient       String
+  subject         String?
+  body            String
+  sender          String?
+  reference_type  String?
+  reference_no    String?
+  status          String  @default("QUEUED")
+  attempts        Int     @default(0)
+  max_attempts    Int     @default(5)
+  next_attempt_at String?
+  last_error      String?
+  provider_ref    String?
+  created_at      String
+  created_by      String?
+  sent_at         String?
+
+  @@index([status, next_attempt_at], map: "ix_outbox_due")
+  @@index([created_at], map: "ix_outbox_created")
+  @@index([reference_type, reference_no], map: "ix_outbox_reference")
+}
+
+/// A named G/L budget (lib/glBudgets.ts).
+model gl_budget_name {
+  name            String            @id
+  description     String?
+  blocked         Boolean           @default(false)
+  created_at      String
+  created_by      String?
+  gl_budget_entry gl_budget_entry[]
+}
+
+/// One budget amount for an account on a date (the first of a month, as the matrix writes them).
+model gl_budget_entry {
+  id                    Int                       @id @default(autoincrement())
+  budget_name           String
+  gl_account_id         Int
+  date                  String
+  amount                BigInt                    @default(0)
+  description           String?
+  global_dimension_1_id Int?
+  global_dimension_2_id Int?
+  created_at            String
+  created_by            String?
+  budget                gl_budget_name            @relation(fields: [budget_name], references: [name], onDelete: Cascade, onUpdate: Cascade)
+  gl_account            gl_account                @relation(fields: [gl_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  global_dimension_1    global_dimension_1_value? @relation(fields: [global_dimension_1_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  global_dimension_2    global_dimension_2_value? @relation(fields: [global_dimension_2_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([budget_name, gl_account_id, date], map: "ix_gl_budget_entry_lookup")
+}
+
+/// Versioned regulatory settings — classification bands, provision rates, prudential limits — effective from a date (lib/regulatory.ts).
+model regulatory_config {
+  id                                  Int     @id @default(autoincrement())
+  effective_from                      String  @unique
+  description                         String?
+  performing_max_days                 Int     @default(30)
+  watch_max_days                      Int     @default(180)
+  substandard_max_days                Int     @default(360)
+  doubtful_max_days                   Int     @default(540)
+  performing_rate                     Float   @default(0)
+  watch_rate                          Float   @default(5)
+  substandard_rate                    Float   @default(25)
+  doubtful_rate                       Float   @default(50)
+  loss_rate                           Float   @default(100)
+  core_capital_to_assets_min          Float   @default(10)
+  institutional_capital_to_assets_min Float   @default(8)
+  core_capital_to_deposits_min        Float   @default(8)
+  liquidity_min                       Float   @default(15)
+  external_borrowing_to_assets_max    Float   @default(25)
+  single_borrower_to_core_capital_max Float   @default(10)
+  insider_lending_to_core_capital_max Float   @default(10)
+  created_at                          String
+  created_by                          String?
+}
+
+/// An M-Pesa payment request (STK) or paybill receipt (C2B), its match to a member account/loan and its posting (lib/mpesa).
+model mpesa_transaction {
+  id                  Int              @id @default(autoincrement())
+  kind                String
+  status              String           @default("PENDING")
+  phone               String?
+  payer_name          String?
+  amount              BigInt           @default(0)
+  account_reference   String?
+  description         String?
+  mpesa_receipt       String?
+  transaction_time    String?
+  merchant_request_id String?
+  checkout_request_id String?
+  result_code         String?
+  result_desc         String?
+  raw_payload         String?
+  member_id           Int?
+  savings_account_id  Int?
+  loan_id             Int?
+  match_note          String?
+  journal_id          Int?
+  posted_at           String?
+  posted_by           String?
+  created_at          String
+  created_by          String?
+  member              member?          @relation(fields: [member_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  savings_account     savings_account? @relation(fields: [savings_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  loan                loan?            @relation(fields: [loan_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  journal             journal?         @relation(fields: [journal_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([status, created_at], map: "ix_mpesa_status")
+  @@index([member_id], map: "ix_mpesa_member")
+}
+
+/// One month's loan-loss allowance movement (lib/loanProvisioning.ts).
+model loan_provision_run {
+  id         Int      @id @default(autoincrement())
+  period     String   @unique
+  as_of      String
+  required   BigInt   @default(0)
+  previous   BigInt   @default(0)
+  movement   BigInt   @default(0)
+  /// JSON: the per-classification balances, rates and provisions the figure came from.
+  breakdown  String?
+  journal_id Int?
+  run_at     String
+  run_by     String?
+  journal    journal? @relation(fields: [journal_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 }

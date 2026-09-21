@@ -14,6 +14,7 @@
 import { one, all, run, tx, nextSequence, audit, hasAnyRow } from './db.ts';
 import { AppError } from './errors.ts';
 import { postJournal } from './accounting.ts';
+import { lockAccount, applyBalance } from './savings.ts';
 import { getEffectivePostingRange } from './postingDates.ts';
 import { resolveDocCurrency } from './currency.ts';
 import { getCashManagementSetup } from './cashMgmtSetup.ts';
@@ -27,7 +28,7 @@ import { buildOrderClause, type SortState } from './listSort.ts';
 import type {
   Actor, Cents, IsoDate, Member, MemberPaymentAccount, PaymentVoucherDetail, PaymentVoucherHeader,
   PaymentVoucherHeaderView, PaymentVoucherLine, PaymentVoucherLineType, PaymentVoucherType,
-  SavingsCategory,
+  SavingsAccountFull, SavingsCategory,
 } from './types.ts';
 
 /** Declared here so the filter list below can use it; the full rules live with resolveLine(). */
@@ -82,7 +83,7 @@ export const listPaymentVouchers = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'pvh.no DESC');
   return all<PaymentVoucherHeaderView>(
     `${SELECT_ROW}
-     WHERE (pvh.no LIKE @like OR pvh.description LIKE @like OR pvh.payee_name LIKE @like OR pvh.cheque_no LIKE @like)
+     WHERE (pvh.no ILIKE @like OR pvh.description ILIKE @like OR pvh.payee_name ILIKE @like OR pvh.cheque_no ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,
@@ -735,8 +736,9 @@ export async function postPaymentVoucher(no: string, user: Actor): Promise<{ pos
     const touchedVendors = new Set<number>();
     const touchedCustomers = new Set<number>();
     /** Member account draw-downs, written once the journal exists so each entry points at it. */
+    const lockedAccounts = new Map<number, SavingsAccountFull>();
     const memberWithdrawals: {
-      accountId: number; memberId: number; amount: Cents; balance: Cents; narration: string;
+      accountId: number; memberId: number; amount: Cents; narration: string;
     }[] = [];
     const vatEntryRows: { vatProd: string; vatBus: string | null; pct: number; base: Cents; amount: Cents; taxType: 'VAT' | 'WHT'; vendorNo: string | null; vendorPin: string | null }[] = [];
     /** Employee Payment lines — written to the employee subledger once the journal exists. */
@@ -753,16 +755,17 @@ export async function postPaymentVoucher(no: string, user: Actor): Promise<{ pos
         // and the bank credited by the header leg above. Written directly rather than through
         // lib/savings.ts's withdraw(), which raises its own journal against a channel account
         // while this voucher has already decided which bank the money leaves from.
-        const acct = await one<{ balance: Cents; hold_amount: Cents; account_no: string; status: string; gl_control_id: number; min_balance: Cents }>(
-          `SELECT sa.balance, sa.hold_amount, sa.account_no, sa.status, sp.gl_control_id, sp.min_balance
-           FROM savings_account sa JOIN savings_product sp ON sp.id = sa.product_id WHERE sa.id = ?`,
-          line.savings_account_id,
-        );
+        // Locked for the rest of the posting, and re-checked against the live balance rather than
+        // the snapshot taken when the line was captured: the member may have drawn on the account
+        // between capture and posting. Several lines can draw on one account, so what earlier
+        // lines of this same voucher already take is counted too.
+        const accountId = Number(line.savings_account_id);
+        const acct = lockedAccounts.get(accountId) ?? await lockAccount(accountId);
         if (!acct) throw new AppError('Member account not found', 'NOT_FOUND');
+        lockedAccounts.set(accountId, acct);
         if (acct.status !== 'ACTIVE') throw new AppError(`Account ${acct.account_no} is ${acct.status}`, 'VALIDATION');
-        // Re-checked against the live balance, not the snapshot taken when the line was captured:
-        // the member may have drawn on the account between capture and posting.
-        const available = Math.max(Number(acct.balance) - Number(acct.hold_amount) - Number(acct.min_balance), 0);
+        const alreadyDrawn = memberWithdrawals.filter((w) => w.accountId === accountId).reduce((s, w) => s + w.amount, 0);
+        const available = Math.max(Number(acct.balance) - Number(acct.hold_amount) - Number(acct.min_balance) - alreadyDrawn, 0);
         if (gross > available) {
           throw new AppError(
             `${acct.account_no} now has only ${available / 100} available — this voucher pays ${gross / 100}`,
@@ -771,8 +774,7 @@ export async function postPaymentVoucher(no: string, user: Actor): Promise<{ pos
         }
         glLines.push({ account: acct.gl_control_id, debit: gross, credit: 0, narration });
         memberWithdrawals.push({
-          accountId: Number(line.savings_account_id), memberId: Number(line.member_id),
-          amount: gross, balance: Number(acct.balance), narration,
+          accountId, memberId: Number(line.member_id), amount: gross, narration,
         });
       } else if (line.line_type === 'Employee') {
         // Money out to a member of staff sits on the employee subledger until it is surrendered,
@@ -854,15 +856,8 @@ export async function postPaymentVoucher(no: string, user: Actor): Promise<{ pos
         vendorNo: r.vendorNo, vendorPin: r.vendorPin, journalId: j.id, sourceType: 'Payment Voucher', sourceId: header.id,
       });
     }
-    // Several lines can draw on one account, so the running balance is tracked across them.
-    const running = new Map<number, Cents>();
     for (const w of memberWithdrawals) {
-      const next = (running.get(w.accountId) ?? w.balance) - w.amount;
-      running.set(w.accountId, next);
-      await run(
-        'UPDATE savings_account SET balance = ?, last_activity = ?, version = version + 1 WHERE id = ?',
-        next, vd, w.accountId,
-      );
+      const next = await applyBalance(lockedAccounts.get(w.accountId)!, -w.amount, { activityDate: vd });
       await run(
         `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, savings_account_id,
            amount, running_balance, channel, description, journal_id, bank_account_id, created_by)

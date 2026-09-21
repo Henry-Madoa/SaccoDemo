@@ -54,7 +54,7 @@ export async function getAgedAccountsReceivable(
      FROM cust_ledger_entry e
      JOIN customer c ON c.id = e.customer_id
      WHERE e.open = 1 AND e.remaining_amount <> 0 AND e.posting_date <= @cutoff
-       AND (c.no LIKE @like OR c.name LIKE @like)
+       AND (c.no ILIKE @like OR c.name ILIKE @like)
        ${clause}`,
     { cutoff, like: `%${String(search).trim()}%`, ...params },
   );

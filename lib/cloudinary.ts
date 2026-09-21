@@ -21,6 +21,7 @@ const FOLDER_ROOT = process.env.CLOUDINARY_FOLDER || 'sacco';
 /** Folders are fixed server-side so a client cannot write outside our namespace. */
 const FOLDERS = {
   logo: `${FOLDER_ROOT}/branding`,
+  ceo_signature: `${FOLDER_ROOT}/branding`,
   photo: `${FOLDER_ROOT}/member-photos`,
   attachment: `${FOLDER_ROOT}/attachments`,
   id_front: `${FOLDER_ROOT}/member-id-front`,
@@ -43,6 +44,7 @@ const DOC_TYPES = ['application/pdf', 'text/plain', 'text/csv',
 
 const ACCEPTED: Record<UploadKind, string[]> = {
   logo: IMAGE_TYPES,
+  ceo_signature: IMAGE_TYPES,
   photo: IMAGE_TYPES,
   attachment: [...IMAGE_TYPES, ...DOC_TYPES],
   id_front: IMAGE_TYPES,
@@ -58,6 +60,7 @@ const ACCEPTED: Record<UploadKind, string[]> = {
 
 const MAX_BYTES: Record<UploadKind, number> = {
   logo: 1_500_000,
+  ceo_signature: 1_500_000,
   photo: 3_000_000,
   attachment: 10_000_000,
   id_front: 3_000_000,

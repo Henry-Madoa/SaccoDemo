@@ -337,7 +337,7 @@ export function NewReceiptButton(p: ReceiptFormProps) {
       <button type="button" className="btn" onClick={() => { setLines([emptyLine()]); setOpen(true); }}>New receipt</button>
       {open ? (
         <FormModal title="New receipt" wide onClose={() => setOpen(false)} onSubmit={(v) => createReceiptRequest(v, lines)}
-          submitLabel="Create" successTitle="Receipt created" successDetail={(d) => `${d.no} created — submit it for approval`}>
+          submitLabel="Create" successTitle="Receipt created" successDetail={(d) => `${d.no} created — submit it for approval`} redirectTo={(d) => `/cash-management/receipts/${d.no}`}>
           <ReceiptFields p={p} lines={lines} setLines={setLines} />
         </FormModal>
       ) : null}

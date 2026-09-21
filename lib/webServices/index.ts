@@ -5,12 +5,12 @@
  */
 import crypto from 'node:crypto';
 import { one, all, run, audit } from '../db.ts';
-import { AppError } from '../errors.ts';
+import { AppError, translateDbError } from '../errors.ts';
 import { sessionUserById } from '../auth.ts';
 import { userFromToken, SESSION_COOKIE } from '../auth.ts';
 import { canTable, canAction } from '../permissions.ts';
 import { ALL_OBJECTS, findObject, keyField, type WsObject, type WsPage, type WsQuery, type WsField, type WsProcedure, type WsContext } from './objects.ts';
-import type { Actor, SessionUser, WebService, WebServiceAccessKey, WebServiceAccessKeyView, WebServiceLogEntry, WebServiceObjectType } from '../types.ts';
+import type { Actor, SessionUser, WebService, WebServiceAccessKey, WebServiceAccessKeyView, WebServiceKeyScope, WebServiceKeyScopeKind, WebServiceLogEntry, WebServiceObjectType } from '../types.ts';
 
 /* ------------------------------------------------------------------------- registrations */
 
@@ -90,20 +90,58 @@ export const listAccessKeys = (): Promise<WebServiceAccessKeyView[]> =>
  * Issue (or replace) a user's key — BC's "Change Web Service Key". The plain key is returned once
  * and never stored; only its hash and the last four characters are kept.
  */
-export async function generateAccessKey(userId: number, expiresAt: string | null, user: Actor): Promise<{ key: string; hint: string }> {
+export interface AccessKeyOptions {
+  expiresAt?: string | null;
+  scope?: WebServiceKeyScopeKind | null;
+  /** Service names; empty/null = every published service. */
+  services?: string[] | null;
+  ratePerMinute?: number | null;
+}
+
+export async function generateAccessKey(userId: number, options: AccessKeyOptions, user: Actor): Promise<{ key: string; hint: string }> {
   const u = await one<{ id: number; username: string; status: string }>('SELECT id, username, status FROM app_user WHERE id = ?', userId);
   if (!u) throw new AppError('User not found', 'NOT_FOUND');
   if (u.status !== 'ACTIVE') throw new AppError('Only an active user can hold a web service key', 'VALIDATION');
+  const expiresAt = options.expiresAt || null;
   if (expiresAt && Number.isNaN(Date.parse(expiresAt))) throw new AppError('Invalid expiry date', 'VALIDATION');
+  const scope: WebServiceKeyScopeKind = options.scope === 'READ_ONLY' ? 'READ_ONLY' : 'READ_WRITE';
+  const services = (options.services ?? []).map((s) => s.trim()).filter(Boolean);
+  if (services.length) {
+    const published = new Set((await listWebServices()).filter((s) => s.published).map((s) => s.service_name.toLowerCase()));
+    const unknown = services.filter((s) => !published.has(s.toLowerCase()));
+    if (unknown.length) throw new AppError(`Not a published service: ${unknown.join(', ')}`, 'VALIDATION');
+  }
+  const rate = options.ratePerMinute ? Math.max(1, Math.round(options.ratePerMinute)) : null;
   const key = crypto.randomBytes(32).toString('base64url');
   const now = new Date().toISOString();
   await run('UPDATE web_service_access_key SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', now, userId);
   await run(
-    'INSERT INTO web_service_access_key (user_id, key_hash, key_hint, expires_at, created_at, created_by) VALUES (?,?,?,?,?,?)',
-    userId, hashKey(key), key.slice(-4), expiresAt || null, now, user.username,
+    'INSERT INTO web_service_access_key (user_id, key_hash, key_hint, scope, services, rate_limit_per_minute, expires_at, created_at, created_by) VALUES (?,?,?,?,?,?,?,?,?)',
+    userId, hashKey(key), key.slice(-4), scope, services.length ? services.join(',') : null, rate, expiresAt, now, user.username,
   );
-  await audit(user, 'WEB_SERVICE_KEY_ISSUE', 'app_user', userId, { username: u.username, expiresAt });
+  await audit(user, 'WEB_SERVICE_KEY_ISSUE', 'app_user', userId, { username: u.username, expiresAt, scope, services, rate });
   return { key, hint: key.slice(-4) };
+}
+
+/** The scope a key row grants, as the request handlers read it. */
+export const keyScopeOf = (k: WebServiceAccessKey): WebServiceKeyScope => ({
+  id: k.id,
+  scope: k.scope === 'READ_ONLY' ? 'READ_ONLY' : 'READ_WRITE',
+  services: k.services ? k.services.split(',').map((s) => s.trim()).filter(Boolean) : null,
+  ratePerMinute: k.rate_limit_per_minute ?? null,
+});
+
+/**
+ * What a key may do on top of the user's permissions: a READ_ONLY key never writes, and a key
+ * limited to named services never touches another. A session (no key) passes through.
+ */
+export function assertKeyAllows(user: SessionUser, serviceName: string | null, write: boolean): void {
+  const k = user.webServiceKey;
+  if (!k) return;
+  if (write && k.scope === 'READ_ONLY') throw new WsError(403, 'Forbidden', 'This access key is read-only');
+  if (serviceName && k.services && !k.services.some((s) => s.toLowerCase() === serviceName.toLowerCase())) {
+    throw new WsError(403, 'Forbidden', `This access key is not allowed to call ${serviceName}`);
+  }
 }
 
 export async function revokeAccessKey(id: number, user: Actor): Promise<void> {
@@ -137,7 +175,8 @@ export async function authenticateRequest(request: Request): Promise<SessionUser
     if (!k) return null;
     if (k.expires_at && new Date(k.expires_at) < new Date()) return null;
     run('UPDATE web_service_access_key SET last_used_at = ? WHERE id = ?', new Date().toISOString(), k.id).catch(() => undefined);
-    return sessionUserById(u.id);
+    const su = await sessionUserById(u.id);
+    return su ? { ...su, webServiceKey: keyScopeOf(k) } : null;
   }
   const cookie = request.headers.get('cookie') ?? '';
   const m = cookie.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([^;]+)`));
@@ -337,5 +376,11 @@ export function statusOfError(e: unknown): { status: number; code: string; messa
   }
   const anyE = e as { name?: string; message?: string; code?: string };
   if (anyE?.name === 'PostingError') return { status: 400, code: anyE.code ?? 'PostingError', message: anyE.message ?? 'Posting failed' };
-  return { status: 500, code: 'Internal', message: anyE?.message ?? 'Internal error' };
+  // Integrity failures are a 409 the integrator can act on; anything else is logged (the
+  // call log keeps the reference) and answered without the driver's text.
+  const translated = translateDbError(e);
+  if (translated) return { status: 409, code: translated.code, message: translated.message };
+  const ref = Math.random().toString(36).slice(2, 10).toUpperCase();
+  console.error(`[web-services] ${ref}`, e);
+  return { status: 500, code: 'Internal', message: `Internal error (ref ${ref})` };
 }

@@ -156,7 +156,7 @@ export function NewDividendButton({ options }: { options: DividendFormOptions })
           onSubmit={createDividendRequest}
           submitLabel="Save"
           successTitle="Dividend created"
-          successDetail={(d) => `${d.no} saved — set the rates, then calculate`}
+          successDetail={(d) => `${d.no} saved — set the rates, then calculate`} redirectTo={(d) => `/dividends/view/${d.no}`}
         >
           <DividendFields options={options} />
         </FormModal>

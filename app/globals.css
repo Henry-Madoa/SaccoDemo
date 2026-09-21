@@ -1225,3 +1225,39 @@ a.company-badge { text-decoration: none; }
 .sign-out-item:disabled { opacity: .6; cursor: progress; }
 .sign-out-item svg { flex: none; opacity: .8; }
 @media (max-width: 1280px) { .user-menu-btn .whoami { display: none; } }
+
+/* ---------------------------------------------------------------- assistant */
+.assistant-fab {
+  position: fixed; right: 18px; bottom: 18px; z-index: 60; width: 46px; height: 46px; border-radius: 50%;
+  border: 1px solid var(--border); background: var(--brand-primary); color: #fff; font-size: 20px; cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0,0,0,.25); display: grid; place-items: center;
+}
+.assistant-fab:hover { filter: brightness(1.08); }
+.assistant-panel {
+  position: fixed; right: 18px; bottom: 74px; z-index: 60; width: min(420px, calc(100vw - 32px)); height: min(640px, calc(100vh - 100px));
+  display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: 0 12px 40px rgba(0,0,0,.3); overflow: hidden;
+}
+.assistant-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.assistant-list { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.assistant-empty { margin: auto 0; }
+.assistant-suggest { display: flex; flex-wrap: wrap; gap: 6px; }
+.assistant-suggest .btn { white-space: normal; text-align: left; }
+.assistant-turn { display: flex; flex-direction: column; max-width: 92%; }
+.assistant-turn.user { align-self: flex-end; align-items: flex-end; }
+.assistant-turn.assistant { align-self: flex-start; }
+.assistant-bubble { padding: 8px 11px; border-radius: 12px; font-size: 13px; line-height: 1.5; background: var(--surface-2); border: 1px solid var(--border); }
+.assistant-turn.user .assistant-bubble { background: var(--brand-primary-soft); border-color: transparent; }
+.assistant-bubble p { margin: 0 0 6px; } .assistant-bubble p:last-child { margin-bottom: 0; }
+.assistant-bubble ul { margin: 4px 0; padding-left: 18px; }
+.assistant-bubble code { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
+.assistant-tools { margin: 0 0 3px 4px; }
+.assistant-input { display: flex; gap: 6px; padding: 10px; border-top: 1px solid var(--border); }
+.assistant-input input { flex: 1; }
+@media print { .assistant-fab, .assistant-panel { display: none !important; } }
+
+/* Budget matrix (app/budgets): compact cells, account column pinned while the months scroll. */
+.budget-grid { border-collapse: collapse; font-size: 12.5px; min-width: 100%; }
+.budget-grid th, .budget-grid td { padding: 3px 6px; border-bottom: 1px solid var(--line, #e5e9ee); white-space: nowrap; }
+.budget-grid input { padding: 3px 6px; font-size: 12.5px; }
+.budget-grid tfoot th { border-top: 2px solid var(--line, #e5e9ee); }

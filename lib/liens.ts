@@ -88,8 +88,8 @@ export const listLiens = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'l.no DESC');
   return all<MemberLienView>(
     `${SELECT_ROW}
-     WHERE (l.no LIKE @like OR m.member_no LIKE @like OR m.first_name LIKE @like OR m.last_name LIKE @like
-        OR sa.account_no LIKE @like)
+     WHERE (l.no ILIKE @like OR m.member_no ILIKE @like OR m.first_name ILIKE @like OR m.last_name ILIKE @like
+        OR sa.account_no ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,

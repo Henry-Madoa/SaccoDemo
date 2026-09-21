@@ -53,7 +53,7 @@ export async function getAgedAccountsPayable(
      FROM vendor_ledger_entry e
      JOIN vendor v ON v.id = e.vendor_id
      WHERE e.open = 1 AND e.remaining_amount <> 0 AND e.posting_date <= @cutoff
-       AND (v.no LIKE @like OR v.name LIKE @like)
+       AND (v.no ILIKE @like OR v.name ILIKE @like)
        ${clause}`,
     { cutoff, like: `%${String(search).trim()}%`, ...params },
   );

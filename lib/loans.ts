@@ -210,6 +210,7 @@ export function daysBetween(a: IsoDate, b: IsoDate): number {
 }
 
 /** SASRA-style risk classification from days in arrears. */
+/** The built-in bands — lib/regulatory.ts's versioned settings supersede these wherever a date is known. */
 export function classify(days: number): Classification {
   if (days <= 30) return 'PERFORMING';
   if (days <= 180) return 'WATCH';

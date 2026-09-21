@@ -20,6 +20,7 @@ export async function saveCounty(
   return actionResult(async () => {
     const user = await requireAction('ADMIN_POOL_COUNTIES_MANAGE');
     const body: pool.CountyInput = {
+      code: values.code ? String(values.code).trim() : null,
       name: String(values.name || '').trim(),
       status: values.status ? String(values.status) : null,
     };

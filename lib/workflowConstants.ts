@@ -42,6 +42,7 @@ export const DOCUMENT_TABLE: Record<WorkflowDocumentType, string> = {
   FIXED_DEPOSIT: 'member_fixed_deposit',
   FOSA_TRANSACTION: 'fosa_transaction',
   TELLER_TRANSACTION: 'teller_transaction',
+  TILL_CLOSING: 'till_closing',
   MEMBER_LIEN: 'member_lien',
   INTER_ACCOUNT_TRANSFER: 'inter_account_transfer',
   BANKERS_CHEQUE: 'bankers_cheque',
@@ -71,6 +72,9 @@ export const DOCUMENT_TABLE: Record<WorkflowDocumentType, string> = {
   LEAVE_PLAN: 'hr_leave_plan',
   PAYROLL_PERIOD: 'payroll_period',
   COMPANY_JOB: 'company_job',
+  LOAN_MORATORIUM: 'loan_moratorium',
+  LOAN_RECOVERY: 'loan_recovery',
+  LOAN_WRITE_OFF: 'loan_write_off',
 };
 
 export const DOCUMENT_TYPE_LABELS: Record<WorkflowDocumentType, string> = {
@@ -92,6 +96,7 @@ export const DOCUMENT_TYPE_LABELS: Record<WorkflowDocumentType, string> = {
   FIXED_DEPOSIT: 'Fixed Deposit',
   FOSA_TRANSACTION: 'FOSA Cash Movement',
   TELLER_TRANSACTION: 'Teller Transaction',
+  TILL_CLOSING: 'Till Closing (End of Day)',
   MEMBER_LIEN: 'Lien / Hold',
   INTER_ACCOUNT_TRANSFER: 'Inter Account Transfer',
   BANKERS_CHEQUE: 'Banker’s Cheque',
@@ -121,6 +126,9 @@ export const DOCUMENT_TYPE_LABELS: Record<WorkflowDocumentType, string> = {
   LEAVE_PLAN: 'Leave Plan',
   PAYROLL_PERIOD: 'Payroll Period',
   COMPANY_JOB: 'Company Job (Organogram)',
+  LOAN_MORATORIUM: 'Loan Moratorium / Restructure',
+  LOAN_RECOVERY: 'Loan Recovery',
+  LOAN_WRITE_OFF: 'Loan Write-off',
 };
 
 const humanizeIdentifier = (identifier: string): string => identifier
@@ -169,6 +177,7 @@ export const DOCUMENT_LINK: Record<WorkflowDocumentType, (entityId: string) => s
   FIXED_DEPOSIT: (id) => `/fixed-deposits/view/${id}`,
   FOSA_TRANSACTION: (id) => `/branch-cash/view/${id}`,
   TELLER_TRANSACTION: (id) => `/teller-transactions/view/${id}`,
+  TILL_CLOSING: (id) => `/till-closings/view/${id}`,
   MEMBER_LIEN: (id) => `/liens/view/${id}`,
   INTER_ACCOUNT_TRANSFER: (id) => `/inter-account-transfers/view/${id}`,
   BANKERS_CHEQUE: (id) => `/bankers-cheques/view/${id}`,
@@ -200,6 +209,9 @@ export const DOCUMENT_LINK: Record<WorkflowDocumentType, (entityId: string) => s
   LEAVE_PLAN: (id) => `/leave-plans/view/${id}`,
   PAYROLL_PERIOD: (id) => `/payroll/periods/view/${id}`,
   COMPANY_JOB: (id) => `/company-jobs/view/${id}`,
+  LOAN_MORATORIUM: (id) => `/loan-moratoriums/view/${id}`,
+  LOAN_RECOVERY: (id) => `/loan-recoveries/view/${id}`,
+  LOAN_WRITE_OFF: (id) => `/loan-write-offs/view/${id}`,
 };
 
 export function documentLabel(documentType: WorkflowDocumentType, entityId: string): string {

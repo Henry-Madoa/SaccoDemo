@@ -12,6 +12,9 @@ import { buildDividendSlipPrint, buildDividendSlipBatch } from '@/lib/dividendSl
 import { buildShareTransferPrint, buildShareMarketPrint } from '@/lib/shareTradingPrint';
 import { buildImprestRequestPrint, buildImprestSurrenderPrint, buildPettyCashPrint, buildStaffClaimPrint } from '@/lib/imprestPrint';
 import { buildStoreRequisitionPrint, buildPurchaseRequisitionPrint } from '@/lib/requisitionPrint';
+import { buildLoanRepaymentPrint, buildLoanMoratoriumPrint, buildLoanRecoveryPrint, buildLoanWriteOffPrint } from '@/lib/collectionsPrint';
+import { buildDefaulterNoticePrint, buildDefaulterNoticeBatch } from '@/lib/defaulterNoticePrint';
+import { buildTillClosingPrint } from '@/lib/tillClosingPrint';
 import { Printable } from '@/components/ui/printable';
 import type { PrintDocument } from '@/lib/documentPrint';
 import type { ActionKey } from '@/lib/permissions';
@@ -52,6 +55,14 @@ const KINDS: Record<string, {
   'staff-claim': { action: 'IMPREST_READ', build: buildStaffClaimPrint },
   'store-requisition': { action: 'REQUISITIONS_READ', build: buildStoreRequisitionPrint },
   'purchase-requisition': { action: 'REQUISITIONS_READ', build: buildPurchaseRequisitionPrint },
+  'loan-repayment': { action: 'LOAN_REPAYMENTS_READ', build: buildLoanRepaymentPrint },
+  'loan-moratorium': { action: 'LOAN_MORATORIUMS_READ', build: buildLoanMoratoriumPrint },
+  'loan-recovery': { action: 'LOAN_RECOVERIES_READ', build: buildLoanRecoveryPrint },
+  'loan-write-off': { action: 'LOAN_WRITE_OFFS_READ', build: buildLoanWriteOffPrint },
+  'till-closing': { action: 'TILL_CLOSINGS_READ', build: buildTillClosingPrint },
+  // One demand letter: "<notice no>-<loan id>"; every letter of a run (optionally one notice type): "<notice no>" + ?type=1ST.
+  'defaulter-notice': { action: 'DEFAULTER_NOTICES_READ', build: buildDefaulterNoticePrint },
+  'defaulter-notices': { action: 'DEFAULTER_NOTICES_READ', build: (no, query) => buildDefaulterNoticeBatch(no, typeof query.type === 'string' ? query.type : null) },
   // Payroll documents are addressed by employee: "<employeeId>-<periodId>" for a payslip,
   // "<employeeId>-<year>" for the P9 tax deduction card. Payroll staff print anyone's; an
   // employee prints their own under Self Service.

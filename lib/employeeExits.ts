@@ -48,7 +48,7 @@ export const listExits = (
   const orderBy = buildOrderClause(SORT_COLUMNS, sort, 'x.no DESC');
   return all<EmployeeExitView>(
     `${SELECT_ROW}
-     WHERE (x.no LIKE @like OR emp.employee_no LIKE @like OR emp.first_name LIKE @like OR emp.last_name LIKE @like)
+     WHERE (x.no ILIKE @like OR emp.employee_no ILIKE @like OR emp.first_name ILIKE @like OR emp.last_name ILIKE @like)
        ${view ? `AND ${VIEW_CLAUSE[view]}` : ''}
        ${clause}
      ${orderBy}`,

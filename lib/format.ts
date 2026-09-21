@@ -67,6 +67,9 @@ export function formatMonth(ym: string | null | undefined): string {
 
 export const today = (): string => new Date().toISOString().slice(0, 10);
 
+/** "019 · Nyeri" — a county or sub-county with its code in front, or just the name when it has none. */
+export const codedName = (c: { code?: string | null; name: string }): string => (c.code ? `${c.code} · ${c.name}` : c.name);
+
 export const startOfYear = (): string => `${new Date().getFullYear()}-01-01`;
 
 /** `iso` shifted by `n` whole days (calendar days, ignoring time). */

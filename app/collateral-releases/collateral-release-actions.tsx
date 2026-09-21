@@ -182,7 +182,7 @@ function NewReleaseForm({ collateral, presetCollateralNo, onClose }: NewReleaseF
       onSubmit={requestCollateralRelease}
       submitLabel="Save release"
       successTitle="Release captured"
-      successDetail={(d) => `${d.no} saved — send it for approval once the loan balance it secures is cleared`}
+      successDetail={(d) => `${d.no} saved — send it for approval once the loan balance it secures is cleared`} redirectTo={(d) => `/collateral-releases/view/${d.no}`}
     >
       <SearchableSelect id="f_collateralNo" name="collateralNo" label="Collateral" required
         items={collateral} getValue={(c) => c.no} getLabel={collateralLabel}

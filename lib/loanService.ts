@@ -10,9 +10,11 @@ import { postJournal } from './accounting.ts';
 import { PostingError } from './errors.ts';
 import { resolvePostingDate } from './postingDates.ts';
 import {
-  buildSchedule, allocateRepayment, repaymentStartDate, daysBetween, classify, calculateLoanProductCharges, addMonths,
+  buildSchedule, allocateRepayment, repaymentStartDate, daysBetween, calculateLoanProductCharges, addMonths,
 } from './loans.ts';
-import { CHANNEL_GL } from './savings.ts';
+import { CHANNEL_GL, lockAccount, applyBalance } from './savings.ts';
+import { getOrg } from './org.ts';
+import { regulatoryConfigAt, classifyUnder } from './regulatory.ts';
 import { assertMemberNotDormant } from './memberDormancy.ts';
 import { findMatchingWorkflow, startWorkflow } from './workflow.ts';
 import { listLoanCollateral } from './loanCollateral.ts';
@@ -26,7 +28,7 @@ import { LOAN_STATUSES, INTEREST_METHODS } from './constants.ts';
 import type {
   Actor, Appraisal, AppraisalFactor, CalculatedLoanCharge, Cents, Channel, GuarantorRow, IsoDate,
   JournalLineInput, LoanAppraisalFactorRow, LoanAppraisalRow, LoanDetail, LoanFull, LoanListRow,
-  LoanProduct, LoanRecoveryMode, LoanScheduleRow, Member, PayMode, SavingsAccount, Txn, TxnWithDocument,
+  LoanProduct, LoanRecoveryMode, LoanScheduleRow, Member, PayMode, SavingsAccount, SavingsAccountFull, Txn, TxnWithDocument,
 } from './types.ts';
 
 /** How CASH/MPESA/BANK/EFT/CHEQUE map onto the legacy `channel` column still used for
@@ -150,7 +152,7 @@ export function listLoans(
     `SELECT l.*, p.name AS product_name, p.code AS product_code,
             m.member_no, m.first_name, m.last_name
      FROM loan l JOIN loan_product p ON p.id = l.product_id JOIN member m ON m.id = l.member_id
-     WHERE (l.loan_no LIKE @like OR m.member_no LIKE @like OR m.first_name LIKE @like OR m.last_name LIKE @like)
+     WHERE (l.loan_no ILIKE @like OR m.member_no ILIKE @like OR m.first_name ILIKE @like OR m.last_name ILIKE @like)
        ${clause}
      ${orderBy} LIMIT 300`,
     { like: `%${String(search).trim()}%`, ...params },
@@ -825,6 +827,12 @@ export async function disburse({
   }
 
   await tx(async () => {
+    // Two clicks on Disburse (or two approvers' screens) must not pay the loan out twice: the loan
+    // row is locked here, and the status it shows under that lock is the one that decides.
+    const locked = await one<{ status: string }>('SELECT status FROM loan WHERE id = ? FOR UPDATE', loanId);
+    if (locked?.status !== 'APPROVED') {
+      throw new PostingError(`Loan must be APPROVED before disbursement (currently ${locked?.status ?? 'missing'})`, 'BAD_STATUS');
+    }
     const lines: JournalLineInput[] = [
       { account: loan.gl_receivable_id, debit: loan.principal, credit: 0, narration: `Disbursement ${loan.loan_no}` },
     ];
@@ -863,11 +871,9 @@ export async function disburse({
     );
 
     if (target) {
-      const newBal = target.balance + loan.principal - fees;
-      await run(
-        'UPDATE savings_account SET balance = ?, last_activity = ?, version = version + 1 WHERE id = ?',
-        newBal, vd, target.id,
-      );
+      const lockedTarget = await lockAccount(target.id);
+      if (!lockedTarget) throw new PostingError('Disbursement account not found', 'ACCOUNT_NOT_FOUND');
+      const newBal = await applyBalance(lockedTarget, loan.principal - fees, { activityDate: vd, reactivateDormant: true });
       await run(
         `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id,
            savings_account_id, loan_id, amount, running_balance, channel, description, journal_id, created_by)
@@ -948,6 +954,8 @@ export interface RepayResult {
   penalty: Cents;
   closed: boolean;
   journal_no: string;
+  /** Set when the loan was already written off: the whole amount went to bad-debt recovery income. */
+  badDebtRecovery?: Cents;
   loan: LoanFull;
 }
 
@@ -960,6 +968,9 @@ export async function repay({
   if (!(amount > 0)) throw new PostingError('Repayment must be greater than zero', 'INVALID_AMOUNT');
   const loan = await getLoan(loanId);
   if (!loan) throw new PostingError('Loan not found', 'NOT_FOUND');
+  if (loan.status === 'WRITTEN OFF') {
+    return recoverWrittenOffLoan({ loanId, amount, channel, valueDate, description, fromSavingsAccountId, bankAccountId, payMode, chequeNo, chequeDate, referenceNo, user, idempotencyKey });
+  }
   if (loan.status !== 'DISBURSED') throw new PostingError(`Loan is ${loan.status}; no repayment due`, 'BAD_STATUS');
   // Checkoff & Salary Processing is one of this restriction's explicit exceptions — an
   // employer's payroll deduction still reaches the loan even while the borrower is Dormant.
@@ -974,9 +985,6 @@ export async function repay({
   }
 
   const vd = valueDate || await resolvePostingDate(user);
-  const schedule = await all<LoanScheduleRow>(
-    'SELECT * FROM loan_schedule WHERE loan_id = ? ORDER BY installment_no', loanId,
-  );
 
   let source: (SavingsAccount & { gl_control_id: number; min_balance: Cents }) | undefined;
   if (fromSavingsAccountId) {
@@ -1006,6 +1014,36 @@ export async function repay({
   }
 
   const res = await tx(async () => {
+    // Lock the loan, then re-read it and its schedule under that lock: the balances and the
+    // instalment rows the waterfall allocates against must be the ones no other repayment
+    // (a check-off batch, a standing order, a second teller) is changing at the same moment.
+    // The pre-checks above ran on a stale copy purely to fail fast; these are the ones that count.
+    const lockedLoan = await one<{ status: string }>('SELECT status FROM loan WHERE id = ? FOR UPDATE', loanId);
+    if (lockedLoan?.status !== 'DISBURSED') {
+      throw new PostingError(`Loan is ${lockedLoan?.status ?? 'missing'}; no repayment due`, 'BAD_STATUS');
+    }
+    const loan = (await getLoan(loanId))!;
+    const owedNow = loan.principal_balance + loan.interest_balance + loan.penalty_balance;
+    if (amount > owedNow) {
+      throw new PostingError(
+        `Repayment ${(amount / 100).toFixed(2)} exceeds the outstanding balance ${(owedNow / 100).toFixed(2)}`,
+        'OVERPAYMENT',
+      );
+    }
+    const schedule = await all<LoanScheduleRow>(
+      'SELECT * FROM loan_schedule WHERE loan_id = ? ORDER BY installment_no', loanId,
+    );
+    const lockedSource = source ? await lockAccount(source.id) : undefined;
+    if (source) {
+      if (!lockedSource) throw new PostingError('Source savings account not found', 'ACCOUNT_NOT_FOUND');
+      const available = lockedSource.balance - lockedSource.hold_amount - lockedSource.min_balance;
+      if (amount > available) {
+        throw new PostingError(
+          `Insufficient funds in ${lockedSource.account_no}. Available ${(available / 100).toFixed(2)}`, 'INSUFFICIENT_FUNDS',
+        );
+      }
+    }
+
     let remaining = amount;
     const penaltyPaid = Math.min(loan.penalty_balance, remaining);
     remaining -= penaltyPaid;
@@ -1056,12 +1094,8 @@ export async function repay({
       newPrincipal, newInterest, newPenalty, principalApplied, alloc.interest, closed, loanId,
     );
 
-    if (source) {
-      const newBal = source.balance - amount;
-      await run(
-        'UPDATE savings_account SET balance=?, last_activity=?, version=version+1 WHERE id=?',
-        newBal, vd, source.id,
-      );
+    if (source && lockedSource) {
+      const newBal = await applyBalance(lockedSource, -amount, { activityDate: vd });
       await run(
         `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id,
            savings_account_id, loan_id, amount, running_balance, channel, description, journal_id, created_by)
@@ -1100,6 +1134,91 @@ export async function repay({
   return { ...res, loan: (await getLoan(loanId))! };
 }
 
+/**
+ * A payment against a loan that a posted Loan Write-off (lib/loanWriteOffs.ts) already took
+ * off the book. The receivable is gone, so nothing is "principal" any more: the whole amount is
+ * bad-debt recovery income (Sacco Setup → Provisioning & Write-offs), capped at what was written
+ * off less what has already come back. The loan stays WRITTEN OFF; recovered_after_write_off
+ * accumulates so the card and the write-off document show how much came back.
+ */
+async function recoverWrittenOffLoan({
+  loanId, amount, channel = 'TELLER', valueDate, description,
+  fromSavingsAccountId = null, bankAccountId = null, payMode = null,
+  chequeNo = null, chequeDate = null, referenceNo = null, user, idempotencyKey = null,
+}: RepayInput): Promise<RepayResult> {
+  const org = await getOrg();
+  const incomeAccount = org?.bad_debt_recovery_account_id ?? null;
+  if (!incomeAccount) {
+    throw new PostingError('This loan is written off and no bad-debt recovery account is set up (Admin Centre → Sacco Setup → Provisioning & Write-offs)', 'NO_ACCOUNT');
+  }
+  if (channel !== 'CHECKOFF') {
+    const l0 = await one<{ member_id: number }>('SELECT member_id FROM loan WHERE id = ?', loanId);
+    if (l0) await assertMemberNotDormant(l0.member_id, 'a repayment');
+  }
+  const vd = valueDate || await resolvePostingDate(user);
+  const bankAccount = !fromSavingsAccountId && bankAccountId
+    ? await one<{ id: number; gl_account_id: number }>("SELECT id, gl_account_id FROM bank_account WHERE id = ? AND status = 'ACTIVE'", bankAccountId)
+    : undefined;
+  if (!fromSavingsAccountId && bankAccountId && !bankAccount) throw new PostingError('Bank/Cashbook account not found or inactive', 'ACCOUNT_NOT_FOUND');
+
+  const res = await tx(async () => {
+    const loan = await one<{ status: string; loan_no: string; member_id: number; written_off_amount: Cents; recovered_after_write_off: Cents; version: number }>(
+      'SELECT status, loan_no, member_id, written_off_amount, recovered_after_write_off, version FROM loan WHERE id = ? FOR UPDATE', loanId,
+    );
+    if (!loan || loan.status !== 'WRITTEN OFF') throw new PostingError(`Loan is ${loan?.status ?? 'missing'}; no repayment due`, 'BAD_STATUS');
+    const stillOwed = Number(loan.written_off_amount) - Number(loan.recovered_after_write_off);
+    if (amount > stillOwed) {
+      throw new PostingError(`Payment ${(amount / 100).toFixed(2)} exceeds what was written off and not yet recovered ${(stillOwed / 100).toFixed(2)}`, 'OVERPAYMENT');
+    }
+    let lockedSource: SavingsAccountFull | undefined;
+    if (fromSavingsAccountId) {
+      lockedSource = await lockAccount(fromSavingsAccountId);
+      if (!lockedSource) throw new PostingError('Source savings account not found', 'ACCOUNT_NOT_FOUND');
+      const available = lockedSource.balance - lockedSource.hold_amount - lockedSource.min_balance;
+      if (amount > available) throw new PostingError(`Insufficient funds in ${lockedSource.account_no}. Available ${(available / 100).toFixed(2)}`, 'INSUFFICIENT_FUNDS');
+    }
+    const j = await postJournal({
+      valueDate: vd, module: 'LOAN', eventType: 'RECOVERY',
+      description: description || `Bad-debt recovery ${loan.loan_no}`, reference: loan.loan_no,
+      memberId: loan.member_id, user, idempotencyKey,
+      lines: [
+        lockedSource
+          ? { account: lockedSource.gl_control_id, debit: amount, credit: 0, narration: 'Recovery from member account' }
+          : { account: bankAccount ? bankAccount.gl_account_id : (CHANNEL_GL[channel] || CHANNEL_GL.TELLER), debit: amount, credit: 0, narration: 'Recovery received' },
+        { account: incomeAccount, debit: 0, credit: amount, narration: `Bad debt recovered ${loan.loan_no}` },
+      ],
+    });
+    await run('UPDATE loan SET recovered_after_write_off = recovered_after_write_off + ?, version = version + 1 WHERE id = ? AND version = ?', amount, loanId, loan.version);
+    if (lockedSource) {
+      const newBal = await applyBalance(lockedSource, -amount, { activityDate: vd });
+      await run(
+        `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id,
+           savings_account_id, loan_id, amount, running_balance, channel, description, journal_id, created_by)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        await nextSequence('TXN'), vd, new Date().toISOString(), 'SAVINGS', 'RECOVERY', loan.member_id,
+        lockedSource.id, loanId, -amount, newBal, 'SYSTEM', `Bad-debt recovery ${loan.loan_no}`, j.id, user.username,
+      );
+    }
+    const effectiveChannel = bankAccount && payMode ? CHANNEL_FOR_PAY_MODE[payMode] : channel;
+    await run(
+      `INSERT INTO txn (txn_ref, value_date, created_at, module, txn_type, member_id, loan_id,
+         amount, running_balance, channel, bank_account_id, pay_mode, cheque_no, cheque_date, reference_no,
+         description, journal_id, created_by)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      await nextSequence('TXN'), vd, new Date().toISOString(), 'LOAN', 'RECOVERY', loan.member_id, loanId,
+      -amount, stillOwed - amount, effectiveChannel,
+      bankAccount ? bankAccount.id : null, bankAccount ? payMode : null,
+      bankAccount && payMode === 'CHEQUE' ? chequeNo : null,
+      bankAccount && payMode === 'CHEQUE' ? chequeDate : null,
+      bankAccount && (payMode === 'MPESA' || payMode === 'BANK' || payMode === 'EFT') ? referenceNo : null,
+      `Bad-debt recovery after write-off: ${(amount / 100).toFixed(2)}`, j.id, user.username,
+    );
+    return { principal: 0, interest: 0, penalty: 0, closed: false, journal_no: j.journal_no, badDebtRecovery: amount };
+  });
+  await audit(user, 'LOAN_BAD_DEBT_RECOVERY', 'loan', loanId, { amount, journal_no: res.journal_no });
+  return { ...res, loan: (await getLoan(loanId))! };
+}
+
 /** Recompute arrears and SASRA-style classification for every live loan. */
 export async function runArrearsAging(asOf?: IsoDate): Promise<{ asOf: IsoDate; loansProcessed: number }> {
   const d = asOf || today();
@@ -1109,6 +1228,8 @@ export async function runArrearsAging(asOf?: IsoDate): Promise<{ asOf: IsoDate; 
             MIN(due_date) oldest
      FROM loan_schedule WHERE loan_id = ? AND due_date <= ? AND status <> 'PAID'`;
   const UPD = 'UPDATE loan SET arrears_amount=?, days_in_arrears=?, classification=? WHERE id=?';
+  // The bands in force on the ageing date (lib/regulatory.ts) — not the constants the code once carried.
+  const cfg = await regulatoryConfigAt(d);
 
   const loansProcessed = await tx(async () => {
     let n = 0;
@@ -1116,7 +1237,7 @@ export async function runArrearsAging(asOf?: IsoDate): Promise<{ asOf: IsoDate; 
       const overdue = (await one<{ amt: Cents; oldest: IsoDate | null }>(OVERDUE_FOR, l.id, d))!;
       const amt = Math.max(overdue.amt || 0, 0);
       const days = amt > 0 && overdue.oldest ? Math.max(daysBetween(overdue.oldest, d), 0) : 0;
-      await run(UPD, amt, days, classify(days), l.id);
+      await run(UPD, amt, days, classifyUnder(days, cfg), l.id);
       n++;
     }
     return n;

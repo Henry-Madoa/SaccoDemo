@@ -47,7 +47,7 @@ export function NewCustomerButton({ postingGroups, paymentTerms, paymentMethods,
           onSubmit={requestCustomer}
           submitLabel="Create"
           successTitle="Customer created"
-          successDetail={(d) => `${d.no} registered — open its card to fill in the rest`}
+          successDetail={(d) => `${d.no} registered — open its card to fill in the rest`} redirectTo={(d) => `/receivables/customers/${d.no}`}
         >
           <div className="grid g2">
             <Field name="name" label="Name" required />

@@ -23,6 +23,8 @@ if (!testUrl) {
 }
 // Must be set before lib/db is loaded, hence the dynamic imports below.
 process.env.DATABASE_URL = testUrl;
+// The suite exercises the demonstration society, whatever NODE_ENV the runner sets.
+process.env.SEED_DEMO_DATA = 'true';
 
 const { all, one, run } = await import('../lib/db.ts');
 const { seedIfEmpty } = await import('../lib/seed.ts');
@@ -108,6 +110,25 @@ const today = new Date().toISOString().slice(0, 10);
 
 /* ------------------------------------------------------------------------ */
 section('Double-entry integrity');
+
+await test('no module writes an absolute savings balance (every move goes through applyBalance or a relative delta)', async () => {
+  // A read-then-"SET balance = <value>" is the lost-update race the hardening pass removed:
+  // two postings on one account, one overwrites the other. Only lib/savings.ts's applyBalance
+  // (balance = balance + ?) and a relative bulk UPDATE (balance = sa.balance + v.delta) may
+  // touch the column, and share trading's own FOR UPDATE'd writer is the one grandfathered case.
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const offenders: string[] = [];
+  for (const f of readdirSync('lib').filter((n) => n.endsWith('.ts'))) {
+    if (f === 'shareTrading.ts') continue;
+    const src = readFileSync(`lib/${f}`, 'utf8');
+    for (const m of src.matchAll(/UPDATE savings_account[^;]*?SET\s+balance\s*=\s*([^,\s]+)/gi)) {
+      const rhs = m[1];
+      if (rhs === 'balance' || rhs === 'sa.balance') continue; // relative forms
+      offenders.push(`${f}: balance = ${rhs}`);
+    }
+  }
+  assert.deepStrictEqual(offenders, [], `absolute savings balance writes: ${offenders.join('; ')}`);
+});
 
 // PostgreSQL does not accept output-column aliases in HAVING, so the aggregates
 // are repeated there rather than referred to by name.
@@ -287,6 +308,47 @@ await test('an idempotency key is never posted twice', async () => {
   assert.strictEqual(await accounting.accountBalance('4050'), before + 15000, 'the amount was posted twice');
 });
 
+await test('two simultaneous postings under one idempotency key produce one journal', async () => {
+  // Both calls pass the read-before-insert check together; ON CONFLICT on the journal insert is
+  // what stops the second from landing, and it must come back as the first one's duplicate.
+  const key = `IDEMPOTENCY-RACE-${Date.now()}`;
+  const args = {
+    valueDate: today, module: 'TEST', eventType: 'TEST', user: admin, idempotencyKey: key,
+    lines: [{ account: '1010', debit: 7000, credit: 0 }, { account: '4050', debit: 0, credit: 7000 }],
+  };
+  const before = await accounting.accountBalance('4050');
+  const results = await Promise.all([accounting.postJournal(args), accounting.postJournal(args)]);
+  assert.strictEqual(results[0].id, results[1].id, 'the two calls posted different journals');
+  assert.strictEqual(results.filter((r) => r.duplicate).length, 1, 'exactly one call should be the duplicate');
+  assert.strictEqual(await accounting.accountBalance('4050'), before + 7000, 'the amount was posted twice');
+  const n = (await one<{ c: number }>('SELECT COUNT(*) c FROM journal WHERE idempotency_key = ?', key))!.c;
+  assert.strictEqual(n, 1);
+});
+
+await test('a posting that fails part-way leaves no journal behind', async () => {
+  // Accounts are validated up front, so the failure has to come from the line INSERT itself:
+  // the second line carries a dimension value that does not exist, and the foreign key rejects
+  // it after the header and the first line have already been written. Without the transaction
+  // postJournal now opens for itself, that header — and one dangling line — would survive.
+  const marker = `ATOMIC-${Date.now()}`;
+  const storedBefore = (await one<{ balance: number }>("SELECT balance FROM gl_account WHERE code = '1010'"))!.balance;
+  let rejected = false;
+  try {
+    await accounting.postJournal({
+      valueDate: today, module: 'TEST', eventType: 'TEST', user: admin, description: marker,
+      lines: [
+        { account: '1010', debit: 100, credit: 0 },
+        { account: '4050', debit: 0, credit: 100, globalDimension1Id: 999_999_999 },
+      ],
+    });
+  } catch { rejected = true; }
+  assert.ok(rejected, 'a line with an unknown dimension value was accepted');
+  const left = (await one<{ c: number }>('SELECT COUNT(*) c FROM journal WHERE description = ?', marker))!.c;
+  assert.strictEqual(left, 0, 'a half-posted journal header survived the failure');
+  const storedAfter = (await one<{ balance: number }>("SELECT balance FROM gl_account WHERE code = '1010'"))!.balance;
+  assert.strictEqual(storedAfter, storedBefore, 'the first line moved the stored G/L balance anyway');
+});
+
 await test('a closed period rejects normal posting', async () => {
   const code = today.slice(0, 7);
   await run("UPDATE accounting_period SET status='CLOSED' WHERE code = ?", code);
@@ -348,6 +410,29 @@ await test('the minimum balance cannot be breached', async () => {
   const acct = (await savings.getAccount(fosa.id))!;
   const available = acct.balance - acct.hold_amount - acct.min_balance;
   await throws(() => savings.withdraw({ accountId: fosa.id, amount: available + 1, user: admin }), /INSUFFICIENT_FUNDS/);
+});
+
+await test('two withdrawals racing for one balance cannot both succeed', async () => {
+  // Enough for one of them, not both. Before the row lock, each read the same opening balance,
+  // both passed the funds test, and the second overwrote the first's balance — the GL carried
+  // both withdrawals while the member's balance showed only one.
+  const acct = (await savings.getAccount(fosa.id))!;
+  const available = acct.balance - acct.hold_amount - acct.min_balance - (acct.withdrawal_fee || 0) * 2;
+  const amount = Math.floor(available * 0.6);
+  assert.ok(amount > 0, 'test account needs a balance to race over');
+  const glBefore = await accounting.accountBalance('2020');
+  const outcomes = await Promise.allSettled([
+    savings.withdraw({ accountId: fosa.id, amount, user: admin, description: 'race A' }),
+    savings.withdraw({ accountId: fosa.id, amount, user: admin, description: 'race B' }),
+  ]);
+  const won = outcomes.filter((o) => o.status === 'fulfilled');
+  const lost = outcomes.filter((o) => o.status === 'rejected') as PromiseRejectedResult[];
+  assert.strictEqual(won.length, 1, `expected exactly one to succeed, got ${won.length}`);
+  assert.match(String((lost[0].reason as { code?: string }).code), /INSUFFICIENT_FUNDS|CONCURRENT_UPDATE/);
+  const after = (await savings.getAccount(fosa.id))!;
+  const fee = acct.withdrawal_fee || 0;
+  assert.strictEqual(after.balance, acct.balance - amount - fee, 'member balance does not reflect exactly one withdrawal');
+  assert.strictEqual(await accounting.accountBalance('2020'), glBefore - amount - fee, 'GL control does not reflect exactly one withdrawal');
 });
 
 await test('a non-withdrawable product refuses withdrawals', async () => {
@@ -465,6 +550,56 @@ await test('an overpayment spills into the next instalments, oldest first', () =
   const a = allocateRepayment(sched, twoEmi);
   assert.strictEqual(a.allocations.length, 2);
   assert.strictEqual(a.unallocated, 0);
+});
+
+/* ------------------------------------------------------------------------ */
+section('Loan moratorium / restructure mathematics');
+
+const { planMoratoriumSchedule, moratoriumWindow, monthsBetween } = await import('../lib/loanMoratoriumCalc.ts');
+
+await test('a moratorium window starts at the end of the month and runs the period inclusive', () => {
+  const w = moratoriumWindow('2026-03-10', 3);
+  assert.strictEqual(w.start, '2026-03-31');
+  assert.strictEqual(w.end, '2026-05-31');
+  assert.strictEqual(monthsBetween(w.end, '2026-12-31'), 7);
+});
+
+await test('a restructure amortises the outstanding principal over the new term exactly', () => {
+  const p = planMoratoriumSchedule({ type: 'RESTRUCTURE', principal: 45000000, annualRate: 12, method: 'REDUCING', repaymentStart: '2026-10-31', installments: 18 });
+  assert.strictEqual(p.rows.length, 18);
+  assert.strictEqual(p.rows.reduce((s, r) => s + r.principal_due, 0), 45000000);
+  assert.strictEqual(p.rows[0].installment_no, 1);
+  assert.strictEqual(p.rows[0].due_date, '2026-10-31');
+  assert.strictEqual(p.newInstallment, p.rows[0].principal_due + p.rows[0].interest_due);
+});
+
+await test('a principal moratorium charges interest only through the pause, then repays the whole principal', () => {
+  const p = planMoratoriumSchedule({ type: 'PRINCIPAL', principal: 30000000, annualRate: 12, method: 'REDUCING', moratoriumStart: '2026-03-31', moratoriumPeriod: 3, remainingInstallments: 9 });
+  assert.strictEqual(p.rows.length, 12);
+  for (const r of p.rows.slice(0, 3)) { assert.strictEqual(r.principal_due, 0); assert.strictEqual(r.interest_due, 300000); }
+  assert.strictEqual(p.rows[3].due_date, '2026-06-30');
+  assert.strictEqual(p.rows.reduce((s, r) => s + r.principal_due, 0), 30000000);
+  assert.strictEqual(p.newInstallment, p.rows[3].principal_due + p.rows[3].interest_due);
+});
+
+await test('an interest moratorium waives interest through the pause but keeps principal falling due', () => {
+  const p = planMoratoriumSchedule({ type: 'INTEREST', principal: 30000000, annualRate: 12, method: 'FLAT', moratoriumStart: '2026-03-31', moratoriumPeriod: 2, remainingInstallments: 10 });
+  assert.strictEqual(p.rows.length, 12);
+  for (const r of p.rows.slice(0, 2)) { assert.strictEqual(r.interest_due, 0); assert.ok(r.principal_due > 0); }
+  assert.ok(p.rows[2].interest_due > 0);
+  assert.strictEqual(p.rows.reduce((s, r) => s + r.principal_due, 0), 30000000);
+});
+
+await test('a full moratorium schedules nothing through the pause and nothing is capitalised', () => {
+  const p = planMoratoriumSchedule({ type: 'FULL', principal: 30000000, annualRate: 12, method: 'REDUCING', moratoriumStart: '2026-03-31', moratoriumPeriod: 2, remainingInstallments: 6 });
+  assert.strictEqual(p.rows.length, 8);
+  for (const r of p.rows.slice(0, 2)) { assert.strictEqual(r.principal_due, 0); assert.strictEqual(r.interest_due, 0); }
+  assert.strictEqual(p.rows[2].opening_balance, 30000000);
+  assert.strictEqual(p.rows.reduce((s, r) => s + r.principal_due, 0), 30000000);
+});
+
+await test('a moratorium that leaves no instalments after it is refused', () => {
+  assert.throws(() => planMoratoriumSchedule({ type: 'FULL', principal: 100, annualRate: 12, method: 'REDUCING', moratoriumStart: '2026-03-31', moratoriumPeriod: 2, remainingInstallments: 0 }));
 });
 
 /* ------------------------------------------------------------------------ */

@@ -13,8 +13,11 @@
  */
 import {
   resolveService, assertReadable, assertWritable, assertProcedure, readRows, readOne, createRow, modifyRow, deleteRow, coerceArgs, etagOf,
-  fieldSql, toSqlValue, WsError, statusOfError, type Condition,
+  fieldSql, toSqlValue, WsError, statusOfError, assertKeyAllows, type Condition,
 } from './index.ts';
+
+/** Codeunit procedures named like a lookup are reads for a read-only key; anything else writes. */
+const READ_LIKE = /^(Get|Read|List|Find|Is|Has|Check|Calculate|Preview)/i;
 import { keyField, type WsField, type WsPage, type WsQuery, type WsCodeunit, type WsType, type WsContext } from './objects.ts';
 import type { SessionUser } from '../types.ts';
 
@@ -280,6 +283,7 @@ export async function handleSoap(request: Request, segments: string[], user: Ses
   const op = body?.children[0];
   if (!op) return soapFault(400, 'BadRequest', 'The SOAP body has no operation element');
   const ns = pageNamespace(name);
+  assertKeyAllows(user, name, !/^(Read|ReadMultiple|IsUpdated)$/.test(op.name));
   const result = (inner: string) => ({ status: 200, xml: envelope(inner), serviceName: name, operation: op.name });
 
   switch (op.name) {
@@ -356,6 +360,7 @@ async function callCodeunit(request: Request, name: string, cu: WsCodeunit, user
   if (!op) return soapFault(400, 'BadRequest', 'The SOAP body has no operation element');
   const proc = cu.procedures.find((p) => p.name.toLowerCase() === op.name.toLowerCase());
   if (!proc) return soapFault(400, 'BadRequest', `Unknown procedure ${op.name} — ${name} exposes ${cu.procedures.map((p) => p.name).join(', ')}`);
+  assertKeyAllows(user, name, !READ_LIKE.test(proc.name));
   assertProcedure(user, proc);
   const raw: Record<string, unknown> = {};
   for (const c of op.children) raw[c.name] = c.text.trim();

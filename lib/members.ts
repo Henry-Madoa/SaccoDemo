@@ -124,8 +124,8 @@ export async function listMembers(
      LEFT JOIN member_category mc ON mc.id = m.member_category_id
      LEFT JOIN global_dimension_1_value gd1 ON gd1.id = m.global_dimension_1_id
      LEFT JOIN global_dimension_2_value gd2 ON gd2.id = m.global_dimension_2_id
-     WHERE (m.member_no LIKE @like OR m.first_name LIKE @like OR m.last_name LIKE @like
-            OR m.identification_no LIKE @like OR m.phone LIKE @like)
+     WHERE (m.member_no ILIKE @like OR m.first_name ILIKE @like OR m.last_name ILIKE @like
+            OR m.identification_no ILIKE @like OR m.phone ILIKE @like)
        ${clause}
      ${orderBy} LIMIT @limit OFFSET @offset`,
     { like: `%${String(search).trim()}%`, limit: Math.min(limit, 500), offset, ...params },
@@ -141,8 +141,8 @@ export const hasAnyMembers = (status: MemberStatus | null = null): Promise<boole
 
 /** Members eligible to be picked in a loan application. */
 export const listActiveMembers = () =>
-  all<Pick<Member, 'id' | 'member_no' | 'first_name' | 'last_name'>>(
-    "SELECT id, member_no, first_name, last_name FROM member WHERE status = 'ACTIVE' ORDER BY member_no",
+  all<Pick<Member, 'id' | 'member_no' | 'first_name' | 'last_name' | 'phone'>>(
+    "SELECT id, member_no, first_name, last_name, phone FROM member WHERE status = 'ACTIVE' ORDER BY member_no",
   );
 
 /** A member's identity by their Identification No. — the Next of Kin / Nominee forms' "this

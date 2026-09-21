@@ -113,10 +113,27 @@ export const SALARY_APPRAISAL_SPECIAL_TYPES: { value: SalaryAppraisalSpecialType
 
 /** System Automation (Job Queue)'s own Job Type/Status option lists (Admin Centre → System
  *  Automation). Job Type is deliberately a short, hand-maintained list — see JobQueueType. */
+/** What a G/L account counts as in the prudential returns (lib/regulatory.ts / lib/creditReports.ts). */
+export const PRUDENTIAL_CLASSES: { value: string; label: string }[] = [
+  { value: '', label: 'Derived from type / links' },
+  { value: 'CORE_CAPITAL', label: 'Core capital' },
+  { value: 'INSTITUTIONAL_CAPITAL', label: 'Institutional capital (part of core)' },
+  { value: 'LIQUID_ASSET', label: 'Liquid asset' },
+  { value: 'MEMBER_DEPOSIT', label: 'Member deposit' },
+  { value: 'EXTERNAL_BORROWING', label: 'External borrowing' },
+  { value: 'EXCLUDED', label: 'Excluded from the ratios' },
+];
+
 export const JOB_QUEUE_TYPES: { value: JobQueueType; label: string }[] = [
   { value: 'ENTRANCE_FEE_RECOVERY', label: 'Entrance Fee Recovery' },
   { value: 'MEMBER_STATUS_UPDATE', label: 'Member Status Update' },
   { value: 'STANDING_ORDER_RUN', label: 'Standing Order Run' },
+  { value: 'LOAN_ARREARS_AGING', label: 'Loan Arrears Ageing' },
+  { value: 'SESSION_PURGE', label: 'Session Purge' },
+  { value: 'LOAN_PENALTY_ACCRUAL', label: 'Loan Penalty Accrual' },
+  { value: 'LOAN_PROVISIONING', label: 'Loan Provisioning' },
+  { value: 'OUTBOX_DISPATCH', label: 'Message Outbox Dispatch' },
+  { value: 'MPESA_STK_QUERY', label: 'M-Pesa Payment Request Status' },
 ];
 export const JOB_QUEUE_STATUSES: JobQueueStatus[] = ['READY', 'ON HOLD'];
 
