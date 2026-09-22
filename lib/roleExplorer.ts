@@ -1,18 +1,18 @@
 /*
  * Role Explorer — Business Central's "Explore all" (the ☰ button): one screen that lays out
- * every Role Centre profile in the system as an area, each with its feature groups and page
- * counts, so a user can see the whole application at once and jump anywhere. Built on the
- * server for the signed-in user: pages they cannot open are left out (same canNav rule as the
- * sidebar), and an area with nothing left is dropped.
+ * the Role Centres the signed-in user may work in as areas, each with its feature groups and
+ * page counts, so they can see their whole application at once and jump anywhere. Built on the
+ * server for that user: only Profiles assigned to them are shown (a teller never sees the Credit
+ * or HR areas), pages they cannot open are left out (same canNav rule as the sidebar), and an
+ * area with nothing left is dropped.
  *
- * Areas: one per profile (its Role Centre's navigation, grouped by sidebar group), with the
- * active profile flagged as "My Role Centre"; plus System Administration — the Admin Centre's
- * screens, one group per Setup Pool category.
+ * Areas: one per assigned profile (its Role Centre's navigation, grouped by sidebar group), with
+ * the active profile flagged as "My Role Centre"; plus System Administration — the Admin
+ * Centre's screens, one group per Setup Pool category.
  */
 import { NAV, isSubMenu, groupInRoleCentre, type NavItem } from './nav.ts';
 import { ADMIN_TABS, POOL_GROUPS, WORKFLOW_TABS, SECURITY_TABS, DATA_TABS, COMPANY_TABS, hasTabAccess } from './adminNav.ts';
 import { canNav } from './permissions.ts';
-import { listProfiles } from './profiles.ts';
 import type { SessionUser } from './types.ts';
 
 export type ExplorerKind = 'page' | 'report' | 'admin';
@@ -96,9 +96,11 @@ function administrationArea(user: SessionUser): ExplorerArea | null {
 }
 
 export async function buildRoleExplorer(user: SessionUser): Promise<ExplorerArea[]> {
-  const profiles = await listProfiles();
+  // Only the Profiles this user holds (a system-admin user holds every one — see lib/auth.ts
+  // loadProfiles). A Role Centre they were never assigned is not theirs to explore, so it is not
+  // listed at all, even where the odd page inside it would pass canNav.
   const areas: ExplorerArea[] = [];
-  for (const p of profiles) {
+  for (const p of user.profiles) {
     const groups = groupsForCentre(user, p.role_centre);
     if (!groups.length) continue;
     areas.push({

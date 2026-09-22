@@ -8,7 +8,7 @@ import type { ExplorerArea, ExplorerGroup, ExplorerKind } from '@/lib/roleExplor
 
 /*
  * Business Central's Role Explorer ("Explore all"): the ☰ button opens a full-screen map of the
- * application — every Role Centre profile as an area, its feature groups with page counts,
+ * application — each Role Centre profile they hold as an area, its feature groups with page counts,
  * "› Explore" to open a whole area, a group heading to open just that group, and the user's own
  * Role Centre highlighted. The All / Reports & Analysis / Administration tabs and the Find box
  * narrow what is shown, as in BC. Data arrives from the server already permission-filtered

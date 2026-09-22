@@ -1,5 +1,28 @@
 import 'server-only';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { seedIfEmpty } from './seed.ts';
+import { all } from './db.ts';
+
+/**
+ * The one failure that turns every page into "Something went wrong": code that is newer than the
+ * database. Named in the server log at first request so it is not a mystery digest. The health
+ * route (/api/health) reports the same as migrations: 'pending'.
+ */
+async function warnIfMigrationsPending(): Promise<void> {
+  try {
+    const onDisk = readdirSync(join(process.cwd(), 'prisma', 'migrations'), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+    const applied = new Set((await all<{ migration_name: string }>(
+      'SELECT migration_name FROM public._prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL',
+    )).map((m) => m.migration_name));
+    const pending = onDisk.filter((m) => !applied.has(m));
+    if (pending.length) {
+      console.error(`\n  DATABASE IS BEHIND THE CODE: ${pending.length} migration(s) not applied — pages that touch the new tables/columns will fail.\n  Run "npm run db:migrate" (prisma migrate deploy) against this database. Pending: ${pending.join(', ')}\n`);
+    }
+  } catch {
+    // No migrations folder in this build, or no _prisma_migrations table yet — nothing to say.
+  }
+}
 
 /*
  * Seeding used to live in instrumentation.ts, but Next.js also compiles that
@@ -21,6 +44,7 @@ export function ensureSeeded(): Promise<void> {
   globalForBootstrap.__saccoSeeding ??= (async () => {
     const started = Date.now();
     try {
+      await warnIfMigrationsPending();
       const result = await seedIfEmpty();
       if (result.seeded && result.demo) {
         console.log(`  Seeded ${result.members} members and ${result.loans} disbursed loans in ${Date.now() - started} ms.`);

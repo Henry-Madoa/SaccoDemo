@@ -72,7 +72,42 @@ export function parseXml(src: string): XmlNode {
 
 const child = (n: XmlNode | undefined, name: string): XmlNode | undefined => n?.children.find((c) => c.name.toLowerCase() === name.toLowerCase());
 const childText = (n: XmlNode | undefined, name: string): string | undefined => { const c = child(n, name); return c ? c.text.trim() : undefined; };
+/** Escaping for attribute values (quotes included). */
 const xml = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/** Escaping for text nodes — quotes are legal there, and a value full of &quot; reads badly in a client. */
+const text = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** A CDATA section; the one sequence CDATA cannot hold is split across two sections. */
+const cdata = (s: string): string => `<![CDATA[${s.replace(/]]>/g, ']]]]><![CDATA[>')}]]>`;
+
+/** A JSON key as an XML element name: letters, digits, underscores, dots and dashes only, never starting with a digit. */
+const elementName = (key: string): string => {
+  const clean = key.replace(/[^A-Za-z0-9_.-]/g, '_');
+  return /^[A-Za-z_]/.test(clean) ? clean : `_${clean}`;
+};
+/** The element name for an array's items: "transactions" → "transaction", otherwise "item". */
+const itemName = (key: string): string => (/[a-z]s$/.test(key) && key.length > 3 ? key.slice(0, -1) : 'item');
+
+/**
+ * A codeunit's JSON result as XML elements — an object's keys become child elements, an array
+ * repeats an element per entry, a primitive is a text node — so a SOAP client reads
+ * <accountNo>SA0100009</accountNo> and <transactions><transaction>…</transaction></transactions>
+ * rather than one escaped JSON string.
+ */
+function jsonToXml(value: unknown, name: string, indent: string): string {
+  if (value === null || value === undefined) return `${indent}<${name}/>\n`;
+  if (Array.isArray(value)) {
+    if (!value.length) return `${indent}<${name}/>\n`;
+    const child = itemName(name);
+    return `${indent}<${name}>\n${value.map((v) => jsonToXml(v, child, `${indent}  `)).join('')}${indent}</${name}>\n`;
+  }
+  if (typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (!entries.length) return `${indent}<${name}/>\n`;
+    return `${indent}<${name}>\n${entries.map(([k, v]) => jsonToXml(v, elementName(k), `${indent}  `)).join('')}${indent}</${name}>\n`;
+  }
+  return `${indent}<${name}>${text(typeof value === 'boolean' ? (value ? 'true' : 'false') : value)}</${name}>\n`;
+}
 
 /* ------------------------------------------------------------------------------ WSDL */
 
@@ -204,8 +239,8 @@ export function soapFault(status: number, code: string, message: string, detail?
     status,
     xml: envelope(`    <Soap:Fault>
       <faultcode>${status >= 500 ? 'Soap:Server' : 'Soap:Client'}</faultcode>
-      <faultstring>${xml(message)}</faultstring>
-      <detail><string xmlns="urn:sacco-erp-schemas/error">${xml(detail ?? code)}</string></detail>
+      <faultstring>${text(message)}</faultstring>
+      <detail><string xmlns="urn:sacco-erp-schemas/error">${text(detail ?? code)}</string></detail>
     </Soap:Fault>`),
   };
 }
@@ -214,9 +249,9 @@ function recordXml(serviceName: string, o: WsPage | WsQuery, row: Record<string,
   const key = String(row[keyField(o).name] ?? '');
   const fields = o.fields.map((f) => {
     const v = row[f.name]; if (v == null) return '';
-    return `      <${f.name}>${xml(f.type === 'Boolean' ? (v ? 'true' : 'false') : v)}</${f.name}>`;
+    return `      <${f.name}>${text(f.type === 'Boolean' ? (v ? 'true' : 'false') : v)}</${f.name}>`;
   }).filter(Boolean).join('\n');
-  return `    <${serviceName} xmlns="${pageNamespace(serviceName)}">\n      <Key>${xml(soapKey(key, row))}</Key>\n${fields}\n    </${serviceName}>`;
+  return `    <${serviceName} xmlns="${pageNamespace(serviceName)}">\n      <Key>${text(soapKey(key, row))}</Key>\n${fields}\n    </${serviceName}>`;
 }
 
 /** BC's opaque record Key: here the primary key plus the ETag, so Update/Delete can check it. */
@@ -365,10 +400,17 @@ async function callCodeunit(request: Request, name: string, cu: WsCodeunit, user
   const raw: Record<string, unknown> = {};
   for (const c of op.children) raw[c.name] = c.text.trim();
   const value = await proc.run(coerceArgs(proc, raw), { user, actor: { id: user.id, username: user.username } });
-  const text = proc.returns === 'Json' ? JSON.stringify(value ?? null) : proc.returns === 'Boolean' ? String(!!value) : String(value ?? '');
+  // A JSON result goes out as the JSON document itself in a CDATA block — quotes and all, so a
+  // channel client can take the text of <return_value> and parse it as JSON, with or without an
+  // XML parser in between. ?result=xml on the endpoint URL renders it as elements instead
+  // (jsonToXml), for a client that maps XML to objects.
+  const wantsElements = new URL(request.url).searchParams.get('result') === 'xml';
+  const resultXml = proc.returns === 'Json'
+    ? (wantsElements ? jsonToXml(value ?? null, 'return_value', '      ') : `      <return_value>${cdata(JSON.stringify(value ?? null, null, 2))}</return_value>\n`)
+    : `      <return_value>${text(proc.returns === 'Boolean' ? String(!!value) : String(value ?? ''))}</return_value>\n`;
   return {
     status: 200, serviceName: name, operation: proc.name,
-    xml: envelope(`    <${proc.name}_Result xmlns="${codeunitNamespace(name)}">\n      <return_value>${xml(text)}</return_value>\n    </${proc.name}_Result>`),
+    xml: envelope(`    <${proc.name}_Result xmlns="${codeunitNamespace(name)}">\n${resultXml}    </${proc.name}_Result>`),
   };
 }
 

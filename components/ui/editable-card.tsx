@@ -25,7 +25,7 @@ export function useEditableCard(): { close: () => void } {
  * The server page renders both sides: the definition lists as children, and the client form
  * element as `form` — it only mounts while editing, so its state starts fresh each time.
  */
-export function EditableCard({ title, sub, canEdit, form, badge, collapsible = false, children }: {
+export function EditableCard({ title, sub, canEdit, form, badge, collapsible = false, defaultCollapsed = false, children }: {
   title: ReactNode;
   sub?: ReactNode;
   /** Whether Edit is offered at all — the page's own rule (Open, the creator, the right). */
@@ -36,6 +36,8 @@ export function EditableCard({ title, sub, canEdit, form, badge, collapsible = f
   badge?: ReactNode;
   /** Render as a CollapsibleCard (the document pages that fold their sections). */
   collapsible?: boolean;
+  /** With `collapsible`: start folded. */
+  defaultCollapsed?: boolean;
   children: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
@@ -52,7 +54,7 @@ export function EditableCard({ title, sub, canEdit, form, badge, collapsible = f
     : children;
 
   if (collapsible) {
-    return <CollapsibleCard title={title} sub={sub} actions={actions}>{body}</CollapsibleCard>;
+    return <CollapsibleCard title={title} sub={sub} actions={actions} defaultCollapsed={defaultCollapsed && !editing}>{body}</CollapsibleCard>;
   }
   return (
     <Card>

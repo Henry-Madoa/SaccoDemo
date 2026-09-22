@@ -94,9 +94,12 @@ export async function actionResult<T>(fn: () => T | Promise<T>): Promise<ActionR
     // table names, connection details) stays in the log under a reference the user can quote.
     const ref = Math.random().toString(36).slice(2, 10).toUpperCase();
     console.error(`[action] ${ref}`, err);
+    // In development the person at the screen is the developer: show them the real message so
+    // the fault is not a round trip through the terminal. Production keeps the reference only.
+    const detail = process.env.NODE_ENV !== 'production' && err instanceof Error ? ` — ${err.message.split(String.fromCharCode(10))[0].slice(0, 300)}` : '';
     return {
       ok: false,
-      error: `Something went wrong on the server (ref ${ref}). Please try again; if it keeps happening, report the reference.`,
+      error: `Something went wrong on the server (ref ${ref})${detail}. Please try again; if it keeps happening, report the reference.`,
       code: 'INTERNAL_ERROR',
     };
   }
