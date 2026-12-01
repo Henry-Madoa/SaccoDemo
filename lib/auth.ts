@@ -252,9 +252,12 @@ export const TWO_FACTOR_ENROL_COOKIE = 'sacco_2faenrol';
 export const TWO_FACTOR_TICKET_COOKIE = 'sacco_2fa';
 
 export class LockedOutError extends Error {
-  constructor(readonly until: Date) {
+  readonly until: Date;
+  // A plain field rather than a parameter property, so Node's type-stripping runner (test/) can load this file.
+  constructor(until: Date) {
     super('Too many failed sign-in attempts — try again later');
     this.name = 'LockedOutError';
+    this.until = until;
   }
 }
 

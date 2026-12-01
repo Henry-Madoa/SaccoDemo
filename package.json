@@ -10,7 +10,7 @@
     "vercel-build": "prisma migrate deploy && next build",
     "start": "next start",
     "lint": "eslint .",
-    "test": "node test/verify.ts",
+    "test": "node --conditions=react-server --import ./test/next-resolve.mjs test/verify.ts",
     "postinstall": "prisma generate",
     "reset": "prisma migrate reset",
     "typecheck": "tsc --noEmit",
