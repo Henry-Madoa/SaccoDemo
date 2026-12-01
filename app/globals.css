@@ -1261,3 +1261,8 @@ a.company-badge { text-decoration: none; }
 .budget-grid th, .budget-grid td { padding: 3px 6px; border-bottom: 1px solid var(--line, #e5e9ee); white-space: nowrap; }
 .budget-grid input { padding: 3px 6px; font-size: 12.5px; }
 .budget-grid tfoot th { border-top: 2px solid var(--line, #e5e9ee); }
+
+/* "Powered by" under the sign-in form. */
+.login-powered { margin: calc(var(--sp) * 3) 0 0; text-align: center; font-size: 12px; color: var(--text-muted); }
+.login-powered a { color: inherit; font-weight: 600; text-decoration: none; }
+.login-powered a:hover, .login-powered a:focus-visible { text-decoration: underline; text-underline-offset: 2px; }

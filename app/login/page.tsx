@@ -26,6 +26,7 @@ export default async function LoginPage() {
           <h2>Sign in</h2>
           <p className="sub">Core Banking &amp; Management Information System</p>
           <LoginForm />
+          <p className="login-powered">Powered by <a href="https://www.calbytestechnologies.com" target="_blank" rel="noopener noreferrer">Calbytes Technologies Limited</a></p>
         </div>
       </div>
     </div>
